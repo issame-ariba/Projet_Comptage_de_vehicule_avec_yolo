@@ -1,6 +1,6 @@
 # Compte rendu · TP7 : intégration continue, surveillance et déploiement
 
-**Groupe :** à compléter · **Membres :** à compléter · **Date :** à compléter
+**Groupe :** G1 · **Membres :** Issam Ariba · **Date :** 20:27
 
 > Les mentions « confirmé » reprennent des éléments vérifiés dans le dépôt, l’historique GitHub Actions ou les informations de déploiement communiquées par le groupe. Les essais sans résultat disponible restent explicitement « à réaliser ».
 
