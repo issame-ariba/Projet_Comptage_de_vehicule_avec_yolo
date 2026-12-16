@@ -2,7 +2,7 @@
 
 **Membres : Abderrahmane Sbaii · Date : 16/12/2026**
 
-**Dépôt :** https://github.com/sbaii6/Tp7  
+ 
 **Compte GitHub / GHCR :** sbaii6
 
 ## 1. Mise en place
