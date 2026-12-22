@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from ultralytics import YOLO
 
@@ -40,23 +39,39 @@ class VehicleDetector:
 
         for result in results:
             for box in result.boxes:
-                class_id = int(box.cls[0])
-                class_name = self.model.names[class_id]
-                score = float(box.conf[0])
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-
-                detections.append({
-                    "class": class_name,
-                    "confidence": round(score, 3),
-                    "bbox": [
-                        round(x1, 2),
-                        round(y1, 2),
-                        round(x2, 2),
-                        round(y2, 2)
-                    ]
-                })
+                detections.append(self._to_dict(box))
 
         return detections
+
+    def track_frame(self, frame, confidence=0.1):
+        """Détecte et suit (ByteTrack) sur une image d'une vidéo.
+
+        Les images d'une même vidéo doivent être passées dans l'ordre.
+        Confiance basse : ByteTrack utilise aussi les détections faibles.
+        """
+        result = self.model.track(
+            frame,
+            persist=True,
+            tracker="bytetrack.yaml",
+            conf=confidence,
+            verbose=False
+        )[0]
+
+        if result.boxes is None or result.boxes.id is None:
+            return []
+
+        return [
+            {**self._to_dict(box), "id": int(box.id[0])}
+            for box in result.boxes
+        ]
+
+    def _to_dict(self, box):
+        x1, y1, x2, y2 = box.xyxy[0].tolist()
+        return {
+            "class": self.model.names[int(box.cls[0])],
+            "confidence": round(float(box.conf[0]), 3),
+            "bbox": [round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)]
+        }
 
     def detect_video(self, video_path, confidence=0.25):
         """Lance la détection sur une vidéo et sauvegarde le résultat."""

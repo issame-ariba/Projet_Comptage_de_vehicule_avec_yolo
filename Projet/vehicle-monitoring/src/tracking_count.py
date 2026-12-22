@@ -4,7 +4,7 @@ import math
 class VehicleTrackerCounter:
     """Suivi des véhicules, attribution d'identifiants, comptage sans doublons et sens de circulation."""
 
-    def __init__(self, line_y=300, max_distance=60.0, max_missed=10):
+    def __init__(self, line_y=300, max_distance=60.0, max_missed=30):
         self.line_y = line_y
         self.max_distance = max_distance
         self.max_missed = max_missed
@@ -29,118 +29,72 @@ class VehicleTrackerCounter:
     def _distance(p1, p2):
         return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
 
+    def _match(self, detections, centroids):
+        """Retourne {index de détection: identifiant}."""
+        # Identifiants fournis par ByteTrack : on les garde tels quels
+        if all("id" in d for d in detections):
+            return {i: d["id"] for i, d in enumerate(detections)}
+
+        # Sinon : association au centre le plus proche
+        pairs = sorted(
+            (self._distance(track["centroid"], c), track_id, i)
+            for track_id, track in self.tracks.items()
+            for i, c in enumerate(centroids)
+        )
+        ids, used = {}, set()
+        for dist, track_id, i in pairs:
+            if dist <= self.max_distance and i not in ids and track_id not in used:
+                ids[i] = track_id
+                used.add(track_id)
+        for i in range(len(detections)):
+            if i not in ids:
+                ids[i] = self.next_id
+                self.next_id += 1
+        return ids
+
     def update(self, detections):
         """
         Met à jour le suivi avec les détections d'une image.
 
-        Paramètres
-        ----------
         detections : list[dict]
-            Liste de détections au format de VehicleDetector.detect_image :
             [{"class": str, "confidence": float, "bbox": [x1, y1, x2, y2]}, ...]
+            avec en plus "id" si le suivi vient de ByteTrack.
 
-        Retourne
-        --------
-        list[dict]
-            Véhicules suivis avec leur identifiant et centre :
-            [{"id": int, "class": str, "confidence": float, "bbox": list, "centroid": tuple, "direction": str | None}, ...]
+        Retourne la liste des véhicules visibles :
+            [{"id", "class", "confidence", "bbox", "centroid", "direction"}, ...]
         """
-        if not detections:
-            to_delete = []
-            for track_id, track in self.tracks.items():
-                track["missed"] += 1
-                if track["missed"] > self.max_missed:
-                    to_delete.append(track_id)
-            for track_id in to_delete:
-                del self.tracks[track_id]
-            return []
+        centroids = [self._centroid(d["bbox"]) for d in detections]
+        ids = self._match(detections, centroids)
+        seen = set(ids.values())
 
-        det_centroids = [self._centroid(d["bbox"]) for d in detections]
+        # Vieillir les suivis absents de cette image
+        for track_id in list(self.tracks):
+            if track_id not in seen:
+                self.tracks[track_id]["missed"] += 1
+                if self.tracks[track_id]["missed"] > self.max_missed:
+                    del self.tracks[track_id]
 
-        matched_tracks = set()
-        matched_dets = set()
-        assignments = []
-
-        # Associer chaque détection au suivi le plus proche (distance < max_distance)
-        pairs = []
-        for track_id, track in self.tracks.items():
-            for det_idx, centroid in enumerate(det_centroids):
-                dist = self._distance(track["centroid"], centroid)
-                if dist <= self.max_distance:
-                    pairs.append((dist, track_id, det_idx))
-
-        pairs.sort(key=lambda item: item[0])
-
-        for _, track_id, det_idx in pairs:
-            if track_id in matched_tracks or det_idx in matched_dets:
-                continue
-            matched_tracks.add(track_id)
-            matched_dets.add(det_idx)
-            assignments.append((track_id, det_idx))
-
-        # Mettre à jour les suivis associés
-        for track_id, det_idx in assignments:
-            det = detections[det_idx]
-            new_centroid = det_centroids[det_idx]
-            track = self.tracks[track_id]
-            prev_y = track["centroid"][1]
-            curr_y = new_centroid[1]
-
-            direction = self._update_direction(prev_y, curr_y, track.get("direction"))
-            self._check_line_crossing(track_id, det["class"], prev_y, curr_y, direction)
-
-            track["centroid"] = new_centroid
-            track["bbox"] = det["bbox"]
-            track["class"] = det["class"]
-            track["confidence"] = det["confidence"]
-            track["direction"] = direction
-            track["missed"] = 0
-
-        # Créer de nouveaux suivis pour les détections non associées
-        for det_idx, det in enumerate(detections):
-            if det_idx in matched_dets:
-                continue
-            track_id = self.next_id
-            self.next_id += 1
-            self.tracks[track_id] = {
+        visible = []
+        for i, det in enumerate(detections):
+            track_id = ids[i]
+            previous = self.tracks.get(track_id)
+            direction = None
+            if previous:
+                prev_y, curr_y = previous["centroid"][1], centroids[i][1]
+                direction = self._update_direction(prev_y, curr_y, previous["direction"])
+                self._check_line_crossing(track_id, det["class"], prev_y, curr_y, direction)
+            vehicle = {
                 "id": track_id,
                 "class": det["class"],
                 "confidence": det["confidence"],
                 "bbox": det["bbox"],
-                "centroid": det_centroids[det_idx],
-                "direction": None,
-                "missed": 0,
+                "centroid": centroids[i],
+                "direction": direction,
             }
+            self.tracks[track_id] = {**vehicle, "missed": 0}
+            visible.append(vehicle)
 
-        # Incrémenter missed pour les suivis non associés
-        to_delete = []
-        for track_id, track in self.tracks.items():
-            if track_id not in matched_tracks and track_id < self.next_id:
-                # Ne pas pénaliser les pistes créées à cette frame
-                if any(t_id == track_id for t_id, _ in assignments):
-                    continue
-                if track["centroid"] in [det_centroids[i] for i in range(len(detections)) if i not in matched_dets]:
-                    continue
-                track["missed"] += 1
-                if track["missed"] > self.max_missed:
-                    to_delete.append(track_id)
-
-        for track_id in to_delete:
-            del self.tracks[track_id]
-
-        tracked_vehicles = []
-        for track_id, track in self.tracks.items():
-            if track["missed"] == 0:
-                tracked_vehicles.append({
-                    "id": track_id,
-                    "class": track["class"],
-                    "confidence": track["confidence"],
-                    "bbox": track["bbox"],
-                    "centroid": track["centroid"],
-                    "direction": track["direction"],
-                })
-
-        return tracked_vehicles
+        return visible
 
     @staticmethod
     def _update_direction(prev_y, curr_y, current_direction):
