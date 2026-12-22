@@ -1,0 +1,5 @@
+﻿dataset/
+models/*.pt
+videos/
+__pycache__/
+*.cache
