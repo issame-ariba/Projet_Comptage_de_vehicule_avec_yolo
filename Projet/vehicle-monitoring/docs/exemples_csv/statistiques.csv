@@ -1,0 +1,19 @@
+﻿analysis_id,dimension,key,value
+1,total,véhicules_comptés,4
+1,total,véhicules_suivis,6
+1,comptage_par_catégorie,car,4
+1,comptage_par_sens,down,2
+1,comptage_par_sens,up,2
+1,événements_par_type,red_light,1
+1,événements_par_type,speeding,2
+1,événements_par_catégorie,car,3
+1,trafic_par_période_10s,00:00-00:10 car,1
+1,trafic_par_période_10s,00:10-00:20 car,2
+1,trafic_par_période_10s,00:20-00:30 car,1
+1,événements_par_période_10s,00:10-00:20 speeding,1
+1,événements_par_période_10s,00:20-00:30 red_light,1
+1,événements_par_période_10s,00:20-00:30 speeding,1
+1,vitesse,n_vehicles_with_speed,5
+1,vitesse,mean_kmh,8.7
+1,vitesse,median_kmh,9.4
+1,vitesse,max_kmh,14.9
