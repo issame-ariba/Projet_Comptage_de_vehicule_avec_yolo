@@ -1,7 +1,14 @@
-
-ultralytics
+# Python 3.12 (Windows testé). Installer d'abord PyTorch avec CUDA 12.8 (GPU NVIDIA) :
+#   pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128
+# Sans GPU : pip install torch==2.8.0 torchvision==0.23.0 (version CPU, plus lente).
+#
+# ultralytics est épinglé sur la version qui a produit models/best.pt (8.4.197).
+ultralytics==8.4.197
 opencv-python
 PyYAML
 pytest
 numpy
 lap
+# Interface (Tkinter est fourni avec Python) : images et graphiques
+pillow
+matplotlib
