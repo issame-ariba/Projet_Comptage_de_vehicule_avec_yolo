@@ -22,14 +22,14 @@ export CSV et interface graphique Tkinter.
 | F02 | Détection YOLO (4 classes du modèle) | `src/detection.py` | validé (mAP mesurée) |
 | F03 | Suivi avec identifiants (ByteTrack) | `src/detection.py`, `src/tracking_count.py` | validé, limites décrites |
 | F04 | Comptage sans doublon par catégorie et par sens | `src/tracking_count.py` | validé (vidéo de démo) |
-| F05 | Vitesse par calibration (homographie) | `src/speed.py` | calcul validé ; précision réelle non mesurée |
+| F05 | Vitesse par calibration (homographie) | `src/speed.py` | calcul validé sur données synthétiques ; **km/h non validés** (précision réelle non mesurée, masqués à l'écran si calibration non vérifiée) |
 | F06 | Excès de vitesse (limite + marge + confirmation) | `src/speed_estimation.py`, `src/violations.py` | logique validée |
-| F07 | État du feu : HSV, cycle simulé ou manuel | `src/traffic_light.py` | HSV validé sur images synthétiques seulement |
+| F07 | État du feu : HSV, cycle simulé ou manuel | `src/traffic_light.py` | HSV **expérimental**, testé sur données synthétiques seulement |
 | F08 | Passage potentiel au feu rouge (ligne d'arrêt) | `src/violations.py` | logique validée (feu simulé sur la démo) |
 | F09 | Historique SQLite + captures | `src/database.py` | validé |
 | F10 | Tableau de bord | `src/interface.py` | validé |
 | F11 | Graphiques par catégorie et par période | `src/statistics.py`, `src/interface.py` | validé |
-| F12 | Congestion prolongée | `src/congestion.py` | logique validée (pas de vidéo dense) |
+| F12 | Congestion prolongée (zone optionnelle) | `src/congestion.py` | logique testée ; **non évaluée sur une vidéo dense** |
 | F13 | Export CSV | `src/statistics.py` | validé |
 
 Non réalisés (optionnels du cahier) : OCR de plaques, sens interdit, flux caméra
@@ -46,7 +46,7 @@ vehicle-monitoring/
 ├── src/
 │   ├── detection.py           M1  YOLO + ByteTrack (VehicleDetector)
 │   ├── tracking_count.py      M2  suivi, IDs, ligne virtuelle, comptage, sens
-│   ├── congestion.py          M2  niveau de congestion (+ CongestionMonitor)
+│   ├── congestion.py          M2  niveau de congestion (+ CongestionMonitor, CongestionZone)
 │   ├── speed.py               M3  SpeedEstimator (homographie)
 │   ├── speed_estimation.py    M3  réexport + SpeedLimitChecker (limite, alertes)
 │   ├── video_loader.py        M3  lecture vidéo
@@ -57,7 +57,7 @@ vehicle-monitoring/
 │   ├── statistics.py          M4  agrégations, statistiques, export CSV
 │   ├── interface.py           M4  interface Tkinter
 │   └── main.py                M4  intégration finale (AnalysisSession) + CLI
-├── tests/                     97 tests pytest (voir section 9)
+├── tests/                     134 tests pytest (voir section 9)
 ├── tools/                     pick_points.py, tester_lignes.py, evaluate_model.py
 ├── models/best.pt             modèle YOLO11n du projet
 ├── dataset/                   dataset Roboflow (YOLO)
@@ -165,6 +165,7 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
 | `line_y` | ligne de comptage horizontale (px) | 300 |
 | `calibration` | `image_points` (4 coins au sol : haut-gauche, haut-droit, bas-droit, bas-gauche), `width_m`, `length_m` | `null` (pas de vitesse) |
 | `speed.calibration_status` | `verified` seulement si la calibration a été mesurée ou contrôlée | `unverified` |
+| `speed.show_unverified_kmh` | `false` : km/h **masqués** à l'écran tant que la calibration n'est pas `verified` (mention « calibration non validée ») ; `true` : estimations affichées avec un astérisque | `false` |
 | `speed.limit_kmh`, `margin_kmh`, `min_consecutive` | limite, marge, nombre de mesures consécutives au-dessus | 50, 5, 5 |
 | `traffic_light.mode` | `off`, `hsv`, `schedule` (cycle simulé), `manual` (boutons de l'interface) | `off` |
 | `traffic_light.roi` | `[x1, y1, x2, y2]` du feu (mode `hsv`) | — |
@@ -174,7 +175,9 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
 | `stop_line.points` | 2 points de la ligne d'arrêt (peut être oblique) | `null` (règle désactivée) |
 | `stop_line.crossing_direction` ou `after_point` | côté « franchi » (`down`/`up`/`left`/`right` ou un point au-delà) | `down` |
 | `violations.confirm_frames`, `min_red_duration_s` | confirmation après franchissement ; rouge depuis au moins N s | 3, 0.5 |
-| `congestion.*` | seuils de densité, vitesse lente, durée minimale | 5, 12, 10 km/h, 5 s |
+| `violations.allowed_directions` | sens soumis à la règle du feu rouge : `null` (tous) ou liste parmi `"down"`, `"up"` (sens fournis par le suivi du membre 2, déplacement vertical) | `null` |
+| `congestion.low_threshold`, `high_threshold`, `slow_speed_kmh`, `min_duration_s` | seuils de densité, vitesse lente, durée minimale | 5, 12, 10 km/h, 5 s |
+| `congestion.zone` | zone de surveillance : polygone d'au moins 3 points `[x, y]` **en pixels de l'image** (pas en proportions), même repère que `line_y` ; un véhicule y est compté si son point au sol (milieu du bas de la boîte) est dedans ou sur le bord ; `null` = toute l'image | `null` |
 | `output.*` | dossier, base SQLite, vidéo annotée, captures | `results/` |
 
 ## 6. Règles d'infraction (section 7 du cahier)
@@ -194,12 +197,31 @@ SQLite unique). La capture correspond à l'image du franchissement.
 **Excès de vitesse.** Le calcul de vitesse est celui du membre 3
 (`SpeedEstimator`). `SpeedLimitChecker` compare la vitesse à `limit_kmh + margin_kmh`
 et exige `min_consecutive` mesures consécutives au-dessus. Une mesure
-indisponible remet le compteur à zéro. Une seule alerte par véhicule. Les km/h
-sont marqués « non validés » tant que `calibration_status` ne vaut pas `verified`.
+indisponible remet le compteur à zéro. Une seule alerte par véhicule.
+
+**Affichage des vitesses (règle 7.1).** Tant que `speed.calibration_status` ne
+vaut pas `verified`, les km/h sont **masqués** dans la vidéo annotée, les
+captures, l'interface (tableaux, alertes, historique, statistiques) et la sortie
+console, avec la mention « calibration non validée ». Les calculs du membre 3 ne
+changent pas : les valeurs brutes restent dans `tracks.csv`, la base SQLite et
+les exports CSV, où elles doivent être lues comme des **estimations non
+validées** (la colonne `calibration_status` de chaque export l'indique).
+
+**Alertes d'excès de vitesse sans calibration vérifiée.** Elles restent
+produites : la règle et `SpeedLimitChecker` ne sont pas modifiés, et la décision
+appartient au membre 3. Elles ne sont **pas présentées comme fiables** :
+- l'interface affiche au-dessus des alertes « Excès de vitesse : fondés sur des
+  vitesses estimées NON validées… » ;
+- la capture porte la mention « exces fonde sur une estimation NON validee » ;
+- la console ajoute « excès fondé sur une estimation non validée » ;
+- les exports CSV portent `calibration_status = unverified`.
 
 **Congestion.** Le niveau doit être `dense` et la vitesse moyenne inférieure à
 `slow_speed_kmh` pendant `min_duration_s`. Sans vitesse disponible, seule la
-densité est utilisée, et l'événement l'indique.
+densité est utilisée, et l'événement l'indique. Si `congestion.zone` est définie,
+seuls les véhicules de la zone sont comptés et leur vitesse moyenne utilisée ;
+sinon c'est toute l'image. Aucune zone n'est imposée par défaut. Ces seuils
+n'ont **pas encore été évalués sur une vidéo dense**.
 
 ## 7. Historique et export CSV
 
@@ -218,27 +240,37 @@ Colonnes documentées (encodage UTF-8 avec BOM, lisible dans Excel) :
 
 | Fichier | Colonnes |
 |---|---|
-| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status` |
-| véhicules | `analysis_id, track_id, vehicle_class, first_time_s, last_time_s, direction, counted, counted_time_s, last_speed_kmh, max_speed_kmh, median_speed_kmh, n_speed_samples` |
-| statistiques | `analysis_id, dimension, key, value` (totaux, par catégorie, par sens, par type, par période, vitesses) |
-| `tracks.csv` (par image) | colonnes du pipeline du membre 3 + `light_state` |
+| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status, calibration_status` |
+| véhicules | `analysis_id, track_id, vehicle_class, first_time_s, last_time_s, direction, counted, counted_time_s, last_speed_kmh, max_speed_kmh, median_speed_kmh, n_speed_samples, calibration_status` |
+| statistiques | `analysis_id, dimension, key, value` (totaux, par catégorie, par sens, par type, par période, vitesses, et la ligne `vitesse, calibration_status`) |
+| `tracks.csv` (par image) | colonnes du pipeline du membre 3 + `light_state`, `calibration_status` |
+
+`calibration_status` vaut :
+- `verified` : km/h issus d'une calibration vérifiée ;
+- `unverified` : km/h **bruts**, estimations non validées ;
+- `absente` : pas de calibration, donc pas de vitesse.
+
+Les valeurs brutes ne sont jamais supprimées. La colonne a été ajoutée en
+dernière position pour ne pas décaler les colonnes existantes.
 
 `event_type` vaut `red_light`, `speeding` ou `congestion`. Des exemples réels,
 issus de l'analyse de la vidéo de démonstration, sont dans `docs/exemples_csv/`.
 
 ## 8. Procédure de démonstration (environ 10 minutes)
 
-1. `python -m pytest -q` : 97 tests réussis, en 15 à 50 s environ.
+1. `python -m pytest -q` : 134 tests réussis, en 25 à 70 s environ (voir section 9).
 2. `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json`
 3. **Tableau de bord** : cliquer **Lancer l'analyse**. On voit :
-   - la vidéo annotée, avec IDs, catégories et km/h suivis d'un astérisque
-     (calibration non vérifiée) ;
+   - la vidéo annotée, avec IDs et catégories ; les km/h sont **masqués**
+     (« vitesse masquee : calibration non validee ») car la calibration de la
+     démo n'est pas vérifiée ;
    - la ligne de comptage (bleue) et la ligne d'arrêt, colorée selon le feu ;
    - le feu **simulé** (affiché « simulé ») et les compteurs par catégorie et par sens ;
    - les alertes qui apparaissent dans la liste.
 4. Relancer, puis cliquer **Arrêter** au milieu : le statut « arrêtée » est
    enregistré dans l'historique.
-5. **Véhicules & vitesses** : vitesses actuelles, maximales et médianes par ID.
+5. **Véhicules & vitesses** : IDs, sens, comptage ; colonnes de vitesse
+   « masquée » avec la calibration de démonstration.
 6. **Historique** : sélectionner l'analyse, puis un événement, pour afficher sa
    capture ; le marquer confirmé ou rejeté ; exporter en CSV et ouvrir le fichier.
 7. **Statistiques** : période de 10 s, **Afficher** (graphiques), puis export CSV.
@@ -247,14 +279,24 @@ issus de l'analyse de la vidéo de démonstration, sont dans `docs/exemples_csv/
    apparaissent pendant l'analyse.
 
 Résultat attendu sur la vidéo de démonstration (mesuré, voir le rapport) :
-4 voitures comptées (2 vers le bas, 2 vers le haut), 1 alerte feu rouge
-**simulé** (id 17) et 2 alertes de vitesse (ids 7 et 17). La limite de 10 km/h
-et la calibration sont approximatives.
+4 voitures comptées (2 vers le bas, 2 vers le haut), 1 alerte feu rouge avec un
+feu **simulé** (id 17 ; la vidéo ne contient aucun feu) et 2 alertes de vitesse
+(ids 7 et 17). La limite de 10 km/h est un réglage de démonstration et les
+vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -v` lance 97 tests. Les données synthétiques sont signalées
-dans chaque fichier ; `tests/synthetic.py` décrit la scène utilisée.
+`python -m pytest -v` lance 134 tests (97 au commit `37d0bec` + 37 ajoutés après
+l'audit `AUDIT_FINAL.md`). Résultat attendu :
+- **134 réussis** lorsque toutes les ressources de test sont présentes ;
+- **133 réussis et 1 ignoré** lorsque la vidéo `videos/input/car-detection.mp4`
+  est absente (clone neuf sans téléchargement) : `test_tracking_reel_ids_et_comptage`
+  est alors ignoré. Au commit de référence, c'était 97 réussis, ou 96 réussis
+  et 1 ignoré sans la vidéo.
+
+Les données synthétiques sont signalées dans chaque fichier ;
+`tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de
+`test_detection_model.py` utilisent le vrai modèle et de vraies données.
 
 | Fichier | Contenu |
 |---|---|
@@ -267,8 +309,10 @@ dans chaque fichier ; `tests/synthetic.py` décrit la scène utilisée.
 | `test_violations.py` | séquences rouge/vert × franchissement/non-franchissement, transition, tremblement, doublons, sens |
 | `test_database.py`, `test_statistics.py` | champs enregistrés, persistance, filtres, statistiques, colonnes CSV |
 | `test_main_integration.py` | chaîne complète, arrêt, erreurs expliquées, compatibilité avec `pipeline.py` |
-| `test_interface.py` | contrôleur ; fenêtre Tk réelle : lancer, arrêter, historique, statistiques |
-| `test_config.py` | valeurs par défaut, erreurs de configuration |
+| `test_interface.py` | contrôleur ; fenêtre Tk réelle : lancer, arrêter, historique, statistiques, sélection après une 2ᵉ analyse, km/h masqués, boutons d'export CSV |
+| `test_config.py` | valeurs par défaut, erreurs de configuration, nouvelles clés (`allowed_directions`, `zone`, `show_unverified_kmh`) |
+| `test_congestion_zone.py` | zone de congestion : polygone convexe/concave, bord, zone invalide, intégration avec et sans zone |
+| `test_speed_display_and_directions.py` | masquage des km/h selon la calibration, mention sur les captures, `calibration_status` dans `tracks.csv`, `allowed_directions` depuis la configuration |
 
 ## 10. Valider sur une vidéo réelle (à faire avec une vidéo adaptée)
 
@@ -306,14 +350,27 @@ l'écart en %.
   Yogyakarta (640×640, avec beaucoup de motos).
 - **Suivi** : sur la vidéo de démo, 6 IDs pour 4 voitures (2 changements d'ID à
   l'entrée du champ). Le comptage n'est pas affecté.
-- **Feux** : la méthode HSV n'est validée que sur des images synthétiques.
-  Aucune vidéo réelle avec un feu visible n'était disponible, et la démo utilise
-  un feu **simulé**.
-- **Vitesse** : la calibration de la démo est approximative (largeur d'une
-  voiture ≈ 1,76 m). La précision réelle n'a pas été mesurée faute de référence.
+- **Feux** : la détection HSV est **expérimentale** et n'a été testée que sur des
+  données synthétiques. Aucune vidéo réelle avec un feu visible n'était
+  disponible ; le feu de la démonstration est **simulé** (mode `schedule`).
+- **Vitesse** : les vitesses ne sont **pas validées en km/h**. La calibration de
+  la démo est approximative (largeur d'une voiture ≈ 1,76 m) et la précision
+  réelle n'a pas été mesurée faute de référence ; les km/h sont donc masqués à
+  l'écran.
+- **Franchissement de la ligne d'arrêt : deux cas limites** (sondes de
+  `AUDIT_FINAL.md`, comportements prudents qui produisent des oublis, pas de
+  fausses alertes) :
+  1. si le suivi change l'ID d'un véhicule **au moment même** où il franchit la
+     ligne, le nouvel ID n'a jamais été vu du côté d'approche : **aucune alerte**
+     (faux négatif) ;
+  2. la stabilisation HSV retarde l'état rouge d'environ 4 images
+     (`window` 7, `min_votes` 5), puis `min_red_duration_s` (0,5 s) s'ajoute
+     à partir de l'état stabilisé : un véhicule qui franchit dans les
+     ≈ 0,5 s + 4 images après le vrai passage au rouge n'est **pas** signalé.
 - **Ligne de comptage** : horizontale uniquement (code du membre 2). La ligne
   d'arrêt peut être oblique.
-- **Congestion** : seuils non évalués sur une vidéo dense, faute de vidéo.
+- **Congestion** : seuils non évalués sur une vidéo dense, faute de vidéo ; la
+  zone (`congestion.zone`) est optionnelle et testée sur données synthétiques.
 - **Confidentialité** : les captures peuvent montrer des plaques. Elles restent
   en local dans `results/` (ignoré par Git) et peuvent être désactivées avec
   `output.save_captures: false`.

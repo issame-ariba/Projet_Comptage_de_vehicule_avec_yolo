@@ -54,3 +54,40 @@ def test_fichier_absent_ou_json_invalide(tmp_path):
     p.write_text("{ pas du json", encoding="utf-8")
     with pytest.raises(ConfigError, match="JSON invalide"):
         load_config(p)
+
+
+# ---------- ajouts après l'audit (AUDIT_FINAL.md) ----------
+def test_nouvelles_cles_par_defaut_et_fichiers_existants_inchanges():
+    """Les nouvelles clés sont optionnelles : sans elles, comportement d'origine
+    (pas de filtre de sens, congestion sur toute l'image), km/h non validés masqués."""
+    for cfg in (load_config(), load_config(PROJECT_ROOT / "config.json"),
+                load_config(PROJECT_ROOT / "config.demo.json")):
+        assert cfg["violations"]["allowed_directions"] is None
+        assert cfg["congestion"]["zone"] is None
+        assert cfg["speed"]["show_unverified_kmh"] is False
+
+
+def test_nouvelles_cles_valides(tmp_path):
+    cfg = load_config(write(tmp_path, {
+        "violations": {"allowed_directions": ["down"]},
+        "congestion": {"zone": [[0, 0], [100, 0], [100, 50], [0, 50]]},
+        "speed": {"show_unverified_kmh": True}}))
+    assert cfg["violations"]["allowed_directions"] == ["down"]
+    assert cfg["violations"]["confirm_frames"] == 3              # fusion préservée
+    assert len(cfg["congestion"]["zone"]) == 4 and cfg["congestion"]["low_threshold"] == 5
+
+
+@pytest.mark.parametrize("bad, message", [
+    ({"violations": {"allowed_directions": "down"}}, "allowed_directions"),     # pas une liste
+    ({"violations": {"allowed_directions": []}}, "allowed_directions"),
+    ({"violations": {"allowed_directions": ["left"]}}, "allowed_directions"),   # non produit par le suivi
+    ({"violations": {"allowed_directions": ["down", "down"]}}, "allowed_directions"),
+    ({"congestion": {"zone": [[0, 0], [10, 0]]}}, "congestion.zone"),
+    ({"congestion": {"zone": [[0, 0], [10, 10], [20, 20]]}}, "aire nulle"),
+    ({"congestion": {"zone": [[0, 0], [10, 0], "x"]}}, "congestion.zone"),
+    ({"congestion": {"zone": [0.1, 0.2, 0.3]}}, "congestion.zone"),
+    ({"speed": {"show_unverified_kmh": "oui"}}, "show_unverified_kmh"),
+])
+def test_nouvelles_cles_invalides(tmp_path, bad, message):
+    with pytest.raises(ConfigError, match=message):
+        load_config(write(tmp_path, bad))

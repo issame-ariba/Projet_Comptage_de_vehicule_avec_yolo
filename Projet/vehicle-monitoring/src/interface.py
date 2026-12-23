@@ -9,6 +9,7 @@ Architecture :
 
 Lancement : ``python -m src.main`` (ou ``python -m src.interface``).
 """
+import json
 import logging
 import os
 import queue
@@ -22,7 +23,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import cv2
 
-from .main import PROJECT_ROOT, AnalysisError, AnalysisSession
+from .main import PROJECT_ROOT, AnalysisError, AnalysisSession, speed_display_allowed
 from config import ConfigError, load_config, resolve_path
 
 from . import statistics as stats
@@ -51,8 +52,27 @@ def _logger():
     return log
 
 
-def fmt_speed(value):
-    return "—" if value is None else f"{value:.1f}"
+SPEED_MASKED = "masquée"
+SPEEDING_UNVERIFIED_NOTE = ("Excès de vitesse : fondés sur des vitesses estimées NON validées "
+                            "(calibration non vérifiée). Indicatifs uniquement, non fiables.")
+
+
+def fmt_speed(value, shown=True):
+    """km/h formatés ; ``shown=False`` (calibration non validée) -> « masquée »."""
+    if value is None:
+        return "—"
+    return f"{value:.1f}" if shown else SPEED_MASKED
+
+
+def analysis_shows_kmh(analysis):
+    """Règle d'affichage appliquée à une analyse enregistrée (historique)."""
+    try:
+        cfg = json.loads(analysis.get("config_json") or "null")
+    except ValueError:
+        cfg = None
+    if cfg:
+        return speed_display_allowed(cfg)
+    return analysis.get("calibration_status") == "verified"
 
 
 def fmt_time(t):
@@ -158,10 +178,11 @@ class TrafficApp(tk.Tk):
         self._photo = None
         self._capture_photo = None
         self._current_analysis = None
+        self._show_kmh = False
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(self.POLL_MS, self._poll)
+        self._poll_job = self.after(self.POLL_MS, self._poll)
         self.refresh_history()
 
     # ------------------------------------------------------------ style
@@ -291,6 +312,9 @@ class TrafficApp(tk.Tk):
         ttk.Label(right, textvariable=self.perf_var, style="KpiTitle.TLabel").pack(anchor="w")
 
         ttk.Label(right, text="Alertes potentielles (à vérifier)", style="Section.TLabel").pack(anchor="w", pady=(8, 2))
+        self.alert_note = tk.StringVar(value="")
+        ttk.Label(right, textvariable=self.alert_note, style="Warn.TLabel",
+                  wraplength=420, justify="left").pack(anchor="w")
         f, self.alert_tree = self._tree(right, [("t", "Temps"), ("type", "Type"), ("id", "ID"),
                                                 ("cls", "Catégorie"), ("v", "km/h")],
                                         [70, 150, 40, 80, 55], 9)
@@ -431,6 +455,7 @@ class TrafficApp(tk.Tk):
             messagebox.showerror("Démarrage impossible", str(exc))
             return
         self._current_analysis = None
+        self._show_kmh = speed_display_allowed(cfg)
         for tree in (self.alert_tree, self.class_tree, self.vehicle_tree):
             tree.delete(*tree.get_children())
         self._vehicle_rows = {}
@@ -467,13 +492,13 @@ class TrafficApp(tk.Tk):
                     self.alert_tree.insert("", 0, values=(
                         fmt_time(e["timestamp"]), SHORT_LABELS.get(e["event_type"], e["event_type"]),
                         e["track_id"] if e["track_id"] is not None else "—",
-                        e["vehicle_class"] or "—", fmt_speed(e["speed_kmh"])))
+                        e["vehicle_class"] or "—", fmt_speed(e["speed_kmh"], self._show_kmh)))
             elif kind == "done":
                 self._finish(payload)
             elif kind == "error":
                 self._finish(None)
                 messagebox.showerror("Erreur d'analyse", payload)
-        self.after(self.POLL_MS, self._poll)
+        self._poll_job = self.after(self.POLL_MS, self._poll)
 
     def _finish(self, result):
         self.start_btn.state(["!disabled"])
@@ -487,7 +512,10 @@ class TrafficApp(tk.Tk):
             _logger().info("Analyse terminée : %s", result)
         else:
             self.status_var.set("Analyse interrompue par une erreur.")
-        self.refresh_history()
+        # l'onglet Statistiques passe sur l'analyse qui vient de se terminer
+        self.refresh_history(select_analysis_id=result["analysis_id"] if result else None)
+        if result:
+            self.refresh_stats()
 
     def _show_frame(self, frame, label=None):
         from PIL import Image, ImageTk
@@ -541,16 +569,23 @@ class TrafficApp(tk.Tk):
         if s.get("progress") is not None:
             self.progress["value"] = s["progress"]
         self.status_var.set(f"Analyse n°{s['analysis_id']} en cours…")
+        shown = s.get("show_kmh", self._show_kmh)
+        self._show_kmh = shown
+        self.alert_note.set(SPEEDING_UNVERIFIED_NOTE
+                            if s["speed_available"] and not s["calibration_verified"] else "")
         if not s["speed_available"]:
             self.speed_note.set("Aucune calibration configurée : vitesses indisponibles (pas de km/h sans calibration).")
+        elif not s["calibration_verified"] and not shown:
+            self.speed_note.set("Calibration non validée : vitesses en km/h masquées (estimations non fiables, "
+                                "conservées seulement dans tracks.csv, la base et les exports CSV).")
         elif not s["calibration_verified"]:
             self.speed_note.set("Calibration NON vérifiée : les vitesses sont des estimations non validées.")
         else:
             self.speed_note.set("Calibration déclarée vérifiée.")
         for v in s["vehicles"]:
             values = (v["track_id"], v["vehicle_class"], DIRECTION_FR.get(v["direction"], v["direction"]),
-                      "oui" if v["counted"] else "non", fmt_speed(v["current_speed_kmh"]),
-                      fmt_speed(v["max_speed_kmh"]), fmt_speed(v["median_speed_kmh"]),
+                      "oui" if v["counted"] else "non", fmt_speed(v["current_speed_kmh"], shown),
+                      fmt_speed(v["max_speed_kmh"], shown), fmt_speed(v["median_speed_kmh"], shown),
                       v["n_speed_samples"], fmt_time(v["first_time_s"]), fmt_time(v["last_time_s"]))
             iid = self._vehicle_rows.get(v["track_id"])
             if iid and self.vehicle_tree.exists(iid):
@@ -569,7 +604,10 @@ class TrafficApp(tk.Tk):
         sel = self.analysis_tree.selection()
         return int(self.analysis_tree.item(sel[0], "values")[0]) if sel else None
 
-    def refresh_history(self):
+    def refresh_history(self, select_analysis_id=None):
+        """Recharge l'historique. Onglet Statistiques : ``select_analysis_id`` si
+        fourni, sinon l'analyse déjà choisie si elle existe encore, sinon la plus
+        récente. Le libellé est toujours reconstruit (le statut a pu changer)."""
         db = self._db()
         if db is None:
             return
@@ -586,9 +624,13 @@ class TrafficApp(tk.Tk):
                 self.analysis_tree.selection_set(iid)
         self.filter_class["values"] = ["Toutes"] + classes
         labels = [f"{a['id']} — {Path(a['video_path']).name} ({a['status']})" for a in analyses]
+        ids = [a["id"] for a in analyses]
+        wanted = select_analysis_id if select_analysis_id is not None else self._stats_analysis_id()
         self.stats_analysis["values"] = labels
-        if labels and not self.stats_analysis.get():
-            self.stats_analysis.current(0)
+        if labels:
+            self.stats_analysis.current(ids.index(wanted) if wanted in ids else 0)
+        else:
+            self.stats_analysis.set("")
         self.refresh_events()
 
     def _event_filters(self):
@@ -606,13 +648,15 @@ class TrafficApp(tk.Tk):
             return
         with db:
             events = db.list_events(**self._event_filters())
+            shows_kmh = {a["id"]: analysis_shows_kmh(a) for a in db.list_analyses()}
         self._events = {str(e["id"]): e for e in events}
         self.event_tree.delete(*self.event_tree.get_children())
         for e in events:
             self.event_tree.insert("", "end", iid=str(e["id"]), values=(
                 e["id"], fmt_time(e["video_time_s"]), EVENT_LABELS_FR.get(e["event_type"], e["event_type"]),
                 e["track_id"] if e["track_id"] is not None else "—", e["vehicle_class"] or "—",
-                fmt_speed(e["speed_kmh"]), fmt_speed(e["speed_limit_kmh"]),
+                fmt_speed(e["speed_kmh"], shows_kmh.get(e["analysis_id"], False)),
+                fmt_speed(e["speed_limit_kmh"]),
                 STATE_LABELS_FR.get(e["light_state"], "—") if e["light_state"] else "—",
                 e["review_status"]))
 
@@ -655,9 +699,10 @@ class TrafficApp(tk.Tk):
             return
         with db:
             events = db.list_events(**self._event_filters())
+            calib = {a["id"]: a["calibration_status"] for a in db.list_analyses()}
         path = self._ask_csv("evenements.csv")
         if path:
-            stats.export_events_csv(events, path)
+            stats.export_events_csv(events, path, calibration_status=calib)
             messagebox.showinfo("Export CSV", f"{len(events)} événements exportés :\n{path}")
 
     def export_vehicles(self):
@@ -670,9 +715,10 @@ class TrafficApp(tk.Tk):
             return
         with db:
             rows = [{**v, "analysis_id": analysis_id} for v in db.list_vehicles(analysis_id)]
+            calib = (db.get_analysis(analysis_id) or {}).get("calibration_status")
         path = self._ask_csv(f"vehicules_analyse_{analysis_id}.csv")
         if path:
-            stats.export_vehicles_csv(rows, path)
+            stats.export_vehicles_csv(rows, path, calibration_status=calib)
             messagebox.showinfo("Export CSV", f"{len(rows)} véhicules exportés :\n{path}")
 
     def open_output_dir(self):
@@ -722,7 +768,10 @@ class TrafficApp(tk.Tk):
         txt = (f"Analyse n°{analysis_id} — {Path(analysis['video_path']).name} — statut {analysis['status']}\n"
                f"Véhicules suivis : {len(vehicles)} • comptés (ligne) : {len(counted)} • "
                f"événements : {len(events)} {stats.stats_by_type(events) if events else ''}\n")
-        if speed["n_vehicles_with_speed"]:
+        if speed["n_vehicles_with_speed"] and not analysis_shows_kmh(analysis):
+            txt += ("Vitesses : masquées — calibration non validée "
+                    f"(statut : {analysis['calibration_status']}). Estimations brutes dans les exports CSV.")
+        elif speed["n_vehicles_with_speed"]:
             txt += (f"Vitesses médianes par véhicule ({speed['n_vehicles_with_speed']} véhicules) : "
                     f"moyenne {speed['mean_kmh']} km/h, médiane {speed['median_kmh']}, max {speed['max_kmh']}"
                     f" — calibration : {analysis['calibration_status']}")
@@ -774,14 +823,25 @@ class TrafficApp(tk.Tk):
         data = self._stats_data()
         if data is None:
             return
-        analysis_id, _, vehicles, events, period = data
+        analysis_id, analysis, vehicles, events, period = data
         path = self._ask_csv(f"statistiques_analyse_{analysis_id}.csv")
         if path:
-            rows = stats.summary_rows(analysis_id, vehicles, events, period)
+            rows = stats.summary_rows(analysis_id, vehicles, events, period,
+                                      calibration_status=analysis["calibration_status"])
             stats.export_stats_csv(rows, path)
             messagebox.showinfo("Export CSV", f"Statistiques exportées :\n{path}")
 
     # ------------------------------------------------------------ fermeture
+    def destroy(self):
+        # annule la boucle after() : évite « invalid command name ..._poll »
+        job, self._poll_job = getattr(self, "_poll_job", None), None
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
+        super().destroy()
+
     def _on_close(self):
         if self.controller.is_running():
             if not messagebox.askyesno("Quitter", "Une analyse est en cours. L'arrêter et quitter ?"):

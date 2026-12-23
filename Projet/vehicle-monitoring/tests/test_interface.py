@@ -5,6 +5,7 @@
   SYNTHÉTIQUE (tests/synthetic.py), arrêt, historique, statistiques.
   Ignoré si aucun affichage n'est disponible.
 """
+import gc
 import json
 import time
 
@@ -69,6 +70,17 @@ def test_controleur_remonte_les_erreurs():
     assert c.drain() == [("error", "Vidéo illisible : x.mp4")]
 
 
+def _collect_tk_garbage():
+    """Libère dans le thread PRINCIPAL les objets Tk des fenêtres détruites.
+
+    Sinon le ramasse-miettes peut les détruire plus tard dans le thread
+    d'analyse du test suivant : hors mainloop(), Tkinter y attend ~1 s par
+    objet (« main thread is not in main loop ») et l'analyse dépasse le délai
+    du test. Artefact des tests (update() au lieu de mainloop()).
+    """
+    gc.collect()
+
+
 @pytest.fixture
 def app(tmp_path):
     tk = pytest.importorskip("tkinter")
@@ -87,6 +99,7 @@ def app(tmp_path):
     application.controller.stop()
     application.controller.join(5)
     application.destroy()
+    _collect_tk_garbage()
 
 
 def _pump(app, cond, timeout=20.0):
@@ -153,3 +166,62 @@ def test_interface_feu_manuel(tmp_path):
         app.controller.stop()
         app.controller.join(5)
         app.destroy()
+        _collect_tk_garbage()
+
+
+def test_statistiques_suivent_la_nouvelle_analyse(app):
+    """Régression (AUDIT_FINAL.md, m1) : après une 2e analyse, l'onglet
+    Statistiques doit afficher l'analyse n°2, pas rester sur la n°1."""
+    for expected in (1, 2):
+        app.start_analysis()
+        assert _pump(app, lambda: not app.controller.is_running()
+                     and f"n°{expected} terminée" in app.status_var.get())
+        value = app.stats_analysis.get()
+        assert value.startswith(f"{expected} ") and value in app.stats_analysis["values"]
+        assert "(completed)" in value                      # libellé à jour, pas « running »
+        assert app.stats_text.get().startswith(f"Analyse n°{expected} ")
+    # un rafraîchissement simple conserve le choix de l'utilisateur
+    app.stats_analysis.current(1)                           # analyse n°1 (liste décroissante)
+    app.refresh_history()
+    assert app.stats_analysis.get().startswith("1 ")
+
+
+def test_km_h_masques_si_calibration_non_validee(app):
+    """Scène synthétique avec calibration « unverified » : aucun km/h affiché."""
+    app.start_analysis()
+    assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
+    rows = [app.vehicle_tree.item(i, "values") for i in app.vehicle_tree.get_children()]
+    assert rows and all(r[4] in ("masquée", "—") and r[5] in ("masquée", "—") for r in rows)
+    assert "masquées" in app.speed_note.get()
+    assert "NON validées" in app.alert_note.get()          # excès de vitesse non présentés comme fiables
+    speeding = [app.alert_tree.item(i, "values") for i in app.alert_tree.get_children()
+                if app.alert_tree.item(i, "values")[1] == "Excès de vitesse"]
+    assert speeding and speeding[0][4] == "masquée"
+    app.analysis_tree.selection_set(app.analysis_tree.get_children()[0])
+    app.refresh_events()
+    events = [app.event_tree.item(i, "values") for i in app.event_tree.get_children()]
+    assert any(e[5] == "masquée" for e in events)
+    assert "Vitesses : masquées" in app.stats_text.get()
+
+
+def test_boutons_export_csv_avec_statut_de_calibration(app, tmp_path, monkeypatch):
+    """Boutons réels d'export (boîte de dialogue remplacée par un chemin fixe)."""
+    import csv
+    from tkinter import messagebox
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **k: None)
+    app.start_analysis()
+    assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
+    app.analysis_tree.selection_set(app.analysis_tree.get_children()[0])
+    app.refresh_events()
+    outputs = {}
+    for name, action in (("e", app.export_events), ("v", app.export_vehicles), ("s", app.export_stats)):
+        path = tmp_path / f"{name}.csv"
+        monkeypatch.setattr(app, "_ask_csv", lambda default, p=path: str(p))
+        action()
+        with open(path, encoding="utf-8-sig") as f:
+            outputs[name] = list(csv.DictReader(f))
+    assert outputs["e"] and {r["calibration_status"] for r in outputs["e"]} == {"unverified"}
+    assert any(r["speed_kmh"] for r in outputs["e"])               # valeur brute conservée
+    assert outputs["v"] and {r["calibration_status"] for r in outputs["v"]} == {"unverified"}
+    assert {"vitesse", "calibration_status", "unverified"} <= {
+        v for r in outputs["s"] if r["key"] == "calibration_status" for v in (r["dimension"], r["key"], r["value"])}

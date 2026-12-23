@@ -24,6 +24,13 @@ DEFAULT_CONFIG = {
         # ou contrôlée par une référence. Sinon les vitesses sont affichées
         # comme des estimations non validées.
         "calibration_status": "unverified",
+        # Affichage des km/h quand la calibration n'est PAS vérifiée :
+        # False (défaut) = valeurs masquées à l'écran (vidéo, interface,
+        # captures) avec la mention « calibration non validée » ; les calculs
+        # du membre 3 sont inchangés et les valeurs brutes restent dans
+        # tracks.csv, la base SQLite et les exports CSV.
+        # True = affichage des estimations suivies d'un astérisque.
+        "show_unverified_kmh": False,
         "limit_kmh": 50.0,
         "margin_kmh": 5.0,
         "min_consecutive": 5,
@@ -47,12 +54,23 @@ DEFAULT_CONFIG = {
     # Ligne d'arrêt (règle du feu rouge). None = règle désactivée.
     # Exemple : {"points": [[100, 400], [600, 400]], "crossing_direction": "down"}
     "stop_line": None,
-    "violations": {"confirm_frames": 3, "min_red_duration_s": 0.5},
+    "violations": {
+        "confirm_frames": 3,
+        "min_red_duration_s": 0.5,
+        # Sens de déplacement (fourni par le suivi du membre 2 : "up" ou
+        # "down") soumis à la règle du feu rouge. None = pas de filtre.
+        "allowed_directions": None,
+    },
     "congestion": {
         "low_threshold": 5,
         "high_threshold": 12,
         "slow_speed_kmh": 10.0,
         "min_duration_s": 5.0,
+        # Zone de surveillance : polygone d'au moins 3 points [x, y] en PIXELS
+        # de l'image (même repère que line_y, stop_line et la ROI du feu).
+        # Un véhicule est dans la zone si son point au sol (milieu du bas de
+        # la boîte) y est. None = toute l'image (comportement d'origine).
+        "zone": None,
     },
     "output": {
         "dir": "results",
@@ -65,6 +83,8 @@ DEFAULT_CONFIG = {
 LIGHT_MODES = ("off", "hsv", "schedule", "manual")
 LIGHT_STATES = ("red", "yellow", "green")
 DIRECTIONS = ("down", "up", "left", "right")
+# Sens produits par le suivi du membre 2 (déplacement vertical uniquement).
+TRACK_DIRECTIONS = ("down", "up")
 
 
 class ConfigError(ValueError):
@@ -111,6 +131,8 @@ def validate_config(cfg):
         raise ConfigError("speed.limit_kmh doit être > 0 (ou null pour désactiver).")
     if speed["margin_kmh"] < 0 or int(speed["min_consecutive"]) < 1:
         raise ConfigError("speed.margin_kmh >= 0 et speed.min_consecutive >= 1.")
+    if not isinstance(speed.get("show_unverified_kmh"), bool):
+        raise ConfigError("speed.show_unverified_kmh doit valoir true ou false.")
 
     light = cfg["traffic_light"]
     if light["mode"] not in LIGHT_MODES:
@@ -148,11 +170,31 @@ def validate_config(cfg):
         elif stop.get("crossing_direction", "down") not in DIRECTIONS:
             raise ConfigError(f"stop_line.crossing_direction parmi {DIRECTIONS}.")
 
+    directions = cfg["violations"].get("allowed_directions")
+    if directions is not None:
+        if (not isinstance(directions, list) or not directions
+                or any(d not in TRACK_DIRECTIONS for d in directions)
+                or len(set(directions)) != len(directions)):
+            raise ConfigError(
+                "violations.allowed_directions doit être null ou une liste non vide, "
+                f"sans doublon, de valeurs parmi {TRACK_DIRECTIONS} (sens fournis par "
+                f"le suivi), reçu : {directions!r}")
+
     cong = cfg["congestion"]
     if not 0 <= cong["low_threshold"] < cong["high_threshold"]:
         raise ConfigError("congestion : il faut 0 <= low_threshold < high_threshold.")
     if cong["min_duration_s"] <= 0:
         raise ConfigError("congestion.min_duration_s doit être > 0.")
+    zone = cong.get("zone")
+    if zone is not None:
+        if not isinstance(zone, list) or len(zone) < 3:
+            raise ConfigError("congestion.zone doit être null ou une liste d'au moins "
+                              "3 points [x, y] en pixels.")
+        pts = [_point(p, f"congestion.zone[{i}]") for i, p in enumerate(zone)]
+        area2 = sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1]
+                    for i in range(len(pts)))
+        if abs(area2) < 1e-9:
+            raise ConfigError("congestion.zone : polygone d'aire nulle (points alignés).")
     return cfg
 
 
