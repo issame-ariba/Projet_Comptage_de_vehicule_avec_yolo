@@ -4,10 +4,14 @@
 #
 # ultralytics est épinglé sur la version qui a produit models/best.pt (8.4.197).
 ultralytics==8.4.197
-opencv-python
+# numpy et OpenCV : versions de l'environnement testé (.venv, Windows, Python 3.12).
+# OpenCV 5 est nécessaire au rendu des accents dans l'annotation vidéo
+# (avec OpenCV 4, « é » s'affiche « ? »). Compatibles avec ultralytics 8.4.197
+# (opencv-python>=4.7.0, numpy>=1.23.0).
+opencv-python==5.1.0.95
 PyYAML
 pytest
-numpy
+numpy==2.5.5
 lap
 # Interface (Tkinter est fourni avec Python) : images et graphiques
 pillow

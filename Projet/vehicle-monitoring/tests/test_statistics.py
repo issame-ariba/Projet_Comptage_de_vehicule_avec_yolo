@@ -91,3 +91,27 @@ def test_export_csv_vehicules_et_statistiques(tmp_path):
     p = stats.export_stats_csv(rows, tmp_path / "s.csv")
     with open(p, encoding="utf-8-sig") as f:
         assert next(csv.reader(f)) == stats.STATS_CSV_COLUMNS
+
+
+# ---------- ajout après l'audit : statut de calibration dans les exports ----------
+def test_exports_indiquent_le_statut_de_calibration(tmp_path):
+    """Les km/h bruts sont conservés ; calibration_status permet de les qualifier."""
+    events = [{**e, "analysis_id": e.get("analysis_id", 1)} for e in EVENTS]
+    p = stats.export_events_csv(events, tmp_path / "e.csv", calibration_status={1: "unverified"})
+    with open(p, encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    assert stats.EVENT_CSV_COLUMNS[-1] == "calibration_status"
+    assert {r["calibration_status"] for r in rows} == {"unverified"}
+    assert [r["speed_kmh"] for r in rows] == ["" if e.get("speed_kmh") is None else str(e["speed_kmh"])
+                                               for e in events]          # valeurs brutes intactes
+    vehicles = [{"analysis_id": 1, "track_id": 1, "median_speed_kmh": 31}]
+    p = stats.export_vehicles_csv(vehicles, tmp_path / "v.csv", calibration_status="verified")
+    with open(p, encoding="utf-8-sig") as f:
+        row = next(csv.DictReader(f))
+    assert row["calibration_status"] == "verified" and row["median_speed_kmh"] == "31"
+    rows = stats.summary_rows(1, vehicles, [], 60, calibration_status="unverified")
+    assert {(r["dimension"], r["key"]): r["value"] for r in rows}[("vitesse", "calibration_status")] == "unverified"
+    # sans statut fourni : colonne vide, pas de valeur inventée
+    p = stats.export_vehicles_csv(vehicles, tmp_path / "v2.csv")
+    with open(p, encoding="utf-8-sig") as f:
+        assert next(csv.DictReader(f))["calibration_status"] == ""

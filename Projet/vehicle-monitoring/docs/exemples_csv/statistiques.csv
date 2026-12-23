@@ -13,6 +13,7 @@
 1,événements_par_période_10s,00:10-00:20 speeding,1
 1,événements_par_période_10s,00:20-00:30 red_light,1
 1,événements_par_période_10s,00:20-00:30 speeding,1
+1,vitesse,calibration_status,unverified
 1,vitesse,n_vehicles_with_speed,5
 1,vitesse,mean_kmh,8.7
 1,vitesse,median_kmh,9.4

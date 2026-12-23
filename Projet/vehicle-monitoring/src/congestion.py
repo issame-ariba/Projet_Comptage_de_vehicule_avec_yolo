@@ -78,3 +78,57 @@ class CongestionMonitor:
             self._episode_start = None
             self._reported = False
         return {**state, "congested": self._reported, "event": event}
+
+
+class CongestionZone:
+    """Zone de surveillance de la congestion (ajout d'intégration, optionnel).
+
+    Les classes ci-dessus sont inchangées : la zone sert seulement à choisir
+    les véhicules transmis à ``CongestionMonitor.update`` (nombre et vitesse
+    moyenne). Sans zone, c'est toute l'image, comme avant.
+
+    ``points`` : polygone d'au moins 3 sommets [x, y] en PIXELS de l'image
+    (pas en proportions), dans le même repère que la ligne de comptage.
+    Un point situé exactement sur le bord est considéré dans la zone.
+    """
+
+    def __init__(self, points):
+        pts = [(float(p[0]), float(p[1])) for p in points]
+        if len(pts) < 3:
+            raise ValueError("La zone de congestion doit avoir au moins 3 points.")
+        area2 = sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1]
+                    for i in range(len(pts)))
+        if abs(area2) < 1e-9:
+            raise ValueError("La zone de congestion a une aire nulle (points alignés).")
+        self.points = pts
+
+    @staticmethod
+    def _on_edge(px, py, a, b, eps=1e-9):
+        (ax, ay), (bx, by) = a, b
+        if abs((bx - ax) * (py - ay) - (by - ay) * (px - ax)) > eps:
+            return False
+        return (min(ax, bx) - eps <= px <= max(ax, bx) + eps
+                and min(ay, by) - eps <= py <= max(ay, by) + eps)
+
+    def contains(self, point):
+        """True si ``point`` (x, y) est dans le polygone ou sur son bord."""
+        px, py = float(point[0]), float(point[1])
+        pts = self.points
+        inside = False
+        for i in range(len(pts)):
+            a, b = pts[i - 1], pts[i]
+            if self._on_edge(px, py, a, b):
+                return True
+            (ax, ay), (bx, by) = a, b
+            if (ay > py) != (by > py):
+                x_cross = ax + (py - ay) * (bx - ax) / (by - ay)
+                if px < x_cross:
+                    inside = not inside
+        return inside
+
+    def select(self, vehicles, key="ground_point"):
+        """Véhicules (format commun) dont le point ``key`` est dans la zone."""
+        return [v for v in vehicles if self.contains(v[key])]
+
+    def as_int_points(self):
+        return [(int(round(x)), int(round(y))) for x, y in self.points]

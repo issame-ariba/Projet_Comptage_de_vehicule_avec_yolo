@@ -16,11 +16,15 @@ import numpy as np
 # Colonnes documentées des exports CSV (voir README, section « Export CSV »).
 EVENT_CSV_COLUMNS = ["analysis_id", "event_id", "event_type", "video_time_s", "frame_index",
                      "track_id", "vehicle_class", "speed_kmh", "speed_limit_kmh",
-                     "light_state", "confidence", "snapshot_path", "review_status"]
+                     "light_state", "confidence", "snapshot_path", "review_status",
+                     "calibration_status"]
 VEHICLE_CSV_COLUMNS = ["analysis_id", "track_id", "vehicle_class", "first_time_s",
                        "last_time_s", "direction", "counted", "counted_time_s",
                        "last_speed_kmh", "max_speed_kmh", "median_speed_kmh",
-                       "n_speed_samples"]
+                       "n_speed_samples", "calibration_status"]
+# calibration_status (dernière colonne, ajoutée après l'audit) : "verified",
+# "unverified" ou "absente". Les km/h ne sont issus d'une calibration vérifiée
+# que pour "verified" ; sinon ce sont des estimations brutes NON validées.
 STATS_CSV_COLUMNS = ["analysis_id", "dimension", "key", "value"]
 
 
@@ -126,8 +130,11 @@ def speed_summary(vehicles):
             "median_kmh": round(float(np.median(speeds)), 1), "max_kmh": round(max(speeds), 1)}
 
 
-def summary_rows(analysis_id, vehicles, events, period_s=60):
-    """Toutes les statistiques sous forme de lignes (dimension, clé, valeur)."""
+def summary_rows(analysis_id, vehicles, events, period_s=60, calibration_status=None):
+    """Toutes les statistiques sous forme de lignes (dimension, clé, valeur).
+
+    ``calibration_status`` (optionnel) : ajouté comme ligne
+    (« vitesse », « calibration_status ») pour qualifier les vitesses."""
     rows = []
     counted = [v for v in vehicles if v.get("counted")]
     rows.append((analysis_id, "total", "véhicules_comptés", len(counted)))
@@ -148,6 +155,8 @@ def summary_rows(analysis_id, vehicles, events, period_s=60):
         for k, n in sorted(groups.items()):
             rows.append((analysis_id, f"événements_par_période_{period_s}s",
                          f"{period_label(start, period_s)} {k}", n))
+    if calibration_status is not None:
+        rows.append((analysis_id, "vitesse", "calibration_status", calibration_status))
     for k, val in speed_summary(vehicles).items():
         rows.append((analysis_id, "vitesse", k, "" if val is None else val))
     return [dict(zip(STATS_CSV_COLUMNS, r)) for r in rows]
@@ -170,12 +179,27 @@ def _write_csv(rows, path, columns, mapping=None):
     return path
 
 
-def export_events_csv(events, path):
-    return _write_csv(events, path, EVENT_CSV_COLUMNS, {"event_id": "id"})
+def _with_calibration(rows, calibration_status):
+    """Ajoute calibration_status à chaque ligne : une valeur unique (str) ou un
+    dict {analysis_id: statut}. None : la valeur éventuelle de la ligne est gardée."""
+    if calibration_status is None:
+        return rows
+    out = []
+    for r in rows:
+        r = dict(r)
+        r["calibration_status"] = (calibration_status.get(r.get("analysis_id"))
+                                   if isinstance(calibration_status, dict) else calibration_status)
+        out.append(r)
+    return out
 
 
-def export_vehicles_csv(vehicles, path):
-    return _write_csv(vehicles, path, VEHICLE_CSV_COLUMNS)
+def export_events_csv(events, path, calibration_status=None):
+    return _write_csv(_with_calibration(events, calibration_status), path,
+                      EVENT_CSV_COLUMNS, {"event_id": "id"})
+
+
+def export_vehicles_csv(vehicles, path, calibration_status=None):
+    return _write_csv(_with_calibration(vehicles, calibration_status), path, VEHICLE_CSV_COLUMNS)
 
 
 def export_stats_csv(rows, path):
