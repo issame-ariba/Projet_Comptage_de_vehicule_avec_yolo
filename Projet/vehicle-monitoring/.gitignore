@@ -13,6 +13,8 @@ runs/
 # Résultats générés (analyses, base SQLite, captures, journaux)
 results/*
 !results/.gitkeep
+# scènes créées depuis l'interface (page Paramètres)
+configs/local/
 data/*
 !data/.gitkeep
 *.db

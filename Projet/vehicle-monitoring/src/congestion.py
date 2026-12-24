@@ -87,20 +87,74 @@ class CongestionZone:
     les véhicules transmis à ``CongestionMonitor.update`` (nombre et vitesse
     moyenne). Sans zone, c'est toute l'image, comme avant.
 
-    ``points`` : polygone d'au moins 3 sommets [x, y] en PIXELS de l'image
-    (pas en proportions), dans le même repère que la ligne de comptage.
-    Un point situé exactement sur le bord est considéré dans la zone.
+    ``points`` : polygone SIMPLE (côtés qui ne se croisent pas, concave
+    accepté) d'au moins 3 sommets [x, y] numériques (pas de booléens) en PIXELS
+    de l'image (pas en proportions), dans le même repère que la ligne de
+    comptage. Un point situé exactement sur le bord est considéré dans la zone.
     """
 
     def __init__(self, points):
-        pts = [(float(p[0]), float(p[1])) for p in points]
+        self.points = self.validate(points)
+
+    @staticmethod
+    def _orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-9 else (1 if v > 0 else -1)
+
+    @classmethod
+    def _segments_touch(cls, p1, p2, q1, q2):
+        """Vrai si les segments [p1 p2] et [q1 q2] se coupent ou se touchent."""
+        o1, o2 = cls._orient(p1, p2, q1), cls._orient(p1, p2, q2)
+        o3, o4 = cls._orient(q1, q2, p1), cls._orient(q1, q2, p2)
+        if o1 != o2 and o3 != o4:
+            return True
+        on = cls._on_edge
+        return ((o1 == 0 and on(q1[0], q1[1], p1, p2)) or (o2 == 0 and on(q2[0], q2[1], p1, p2))
+                or (o3 == 0 and on(p1[0], p1[1], q1, q2)) or (o4 == 0 and on(p2[0], p2[1], q1, q2)))
+
+    @classmethod
+    def validate(cls, points):
+        """Retourne les sommets en float ; ValueError avec un message clair si
+        la zone est invalide (format, booléens, aire nulle, côtés qui se croisent)."""
+        try:
+            raw = list(points)
+        except TypeError:
+            raise ValueError("La zone de congestion doit être une liste de points [x, y].") from None
+        pts = []
+        for i, p in enumerate(raw):
+            if not (isinstance(p, (list, tuple)) and len(p) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p)):
+                raise ValueError(f"Zone de congestion : le point n°{i} doit être [x, y] avec deux "
+                                 f"nombres en pixels (pas de booléen), reçu : {p!r}")
+            pts.append((float(p[0]), float(p[1])))
         if len(pts) < 3:
             raise ValueError("La zone de congestion doit avoir au moins 3 points.")
-        area2 = sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1]
-                    for i in range(len(pts)))
-        if abs(area2) < 1e-9:
+        n = len(pts)
+        for i in range(n):
+            if pts[i] == pts[(i + 1) % n]:
+                raise ValueError(f"Zone de congestion : les points n°{i} et n°{(i + 1) % n} "
+                                 "sont identiques.")
+        if all(cls._orient(pts[0], pts[1], q) == 0 for q in pts[2:]):
             raise ValueError("La zone de congestion a une aire nulle (points alignés).")
-        self.points = pts
+        edges = [(pts[i], pts[(i + 1) % n]) for i in range(n)]
+        for i in range(n):
+            # côtés consécutifs : ils partagent un sommet ; refus s'ils repartent
+            # en arrière sur la même droite (pointe aplatie)
+            (a, b), (_, c) = edges[i], edges[(i + 1) % n]
+            if cls._orient(a, b, c) == 0 and (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0:
+                raise ValueError(f"Zone de congestion : le contour revient sur lui-même au point "
+                                 f"n°{(i + 1) % n}.")
+            for j in range(i + 2, n):
+                if i == 0 and j == n - 1:
+                    continue                      # premier et dernier côtés sont consécutifs
+                if cls._segments_touch(*edges[i], *edges[j]):
+                    raise ValueError(f"Zone de congestion : les côtés n°{i} et n°{j} se croisent "
+                                     "(polygone auto-intersecté). Donnez les sommets dans l'ordre "
+                                     "du contour.")
+        area2 = sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1] for i in range(n))
+        if abs(area2) < 1e-9:
+            raise ValueError("La zone de congestion a une aire nulle.")
+        return pts
 
     @staticmethod
     def _on_edge(px, py, a, b, eps=1e-9):

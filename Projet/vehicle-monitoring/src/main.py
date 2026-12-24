@@ -40,35 +40,96 @@ from .statistics import VehicleAggregator  # noqa: E402
 from .tracking_count import VehicleTrackerCounter  # noqa: E402
 from .traffic_light import STATE_COLORS, STATE_LABELS_FR, build_traffic_light  # noqa: E402
 from .video_loader import read_frames, video_info  # noqa: E402
-from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT, SPEEDING,  # noqa: E402
-                         RedLightViolationDetector, SpeedViolationRecorder, StopLine,
-                         congestion_event)
+from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT,  # noqa: E402
+                         SPEEDING, SPEEDING_INDICATIVE, WRONG_WAY,
+                         RedLightViolationDetector, SpeedSmoother, SpeedViolationRecorder,
+                         StopLine, WrongWayDetector, box_iou, congestion_event)
 
 # calibration_status : "verified", "unverified" ou "absente" (qualifie speed_kmh)
-TRACKS_FIELDS = PIPELINE_FIELDS + ["light_state", "calibration_status"]
+# speed_kmh : valeur BRUTE du membre 3 ; speed_smoothed_kmh : médiane glissante
+# (membre 4, speed.smoothing_window) utilisée pour la limite et l'affichage.
+TRACKS_FIELDS = PIPELINE_FIELDS + ["light_state", "calibration_status", "speed_smoothed_kmh"]
 DISCLAIMER = "Alertes potentielles - verification humaine requise"
 
 
 SPEED_MASKED_TEXT = "vitesse masquee : calibration non validee"
 SPEEDING_UNVERIFIED_TEXT = "exces fonde sur une estimation NON validee (calibration non verifiee)"
+SPEED_UNVERIFIED_TEXT = "*vitesse estimee NON validee (calibration non verifiee)"
+SPEEDING_INDICATIVE_TEXT = "VITESSE INDICATIVE : calibration non verifiee, PAS une infraction"
+WRONG_WAY_BANNER = "VEHICULE A CONTRESENS"
+SPEEDING_BANNER = "EXCES DE VITESSE"
+WRONG_WAY_COLOR = (0, 0, 255)          # rouge
+SPEEDING_COLOR = (255, 0, 200)         # magenta : distinct du contresens et du feu
+INDICATIVE_COLOR = (0, 165, 255)       # orange : indication, pas une infraction
+LANE_COLOR = (255, 255, 0)
+# Modes d'affichage des km/h (règle unique pour vidéo, captures, console, interface)
+SPEED_MODE_MASKED, SPEED_MODE_UNVERIFIED, SPEED_MODE_VERIFIED = "masked", "unverified", "verified"
 
 
 class AnalysisError(RuntimeError):
     """Erreur expliquée à l'utilisateur (vidéo illisible, modèle absent...)."""
 
 
-def speed_display_allowed(cfg):
-    """True si les km/h peuvent être affichés à l'écran.
+def speed_display_mode(cfg):
+    """Mode d'affichage des km/h, sans changer aucun calcul (règle 7.1) :
 
-    Règle 7.1 du cahier : la vitesse réelle n'est affichée que si la caméra est
-    correctement calibrée (``speed.calibration_status == "verified"``). Une
-    calibration non vérifiée n'est affichée (avec astérisque) que sur demande
-    explicite (``speed.show_unverified_kmh: true``). Ne change aucun calcul.
+    - ``"verified"``   : calibration présente et déclarée ``verified`` -> km/h normaux ;
+    - ``"unverified"`` : calibration non vérifiée MAIS ``speed.show_unverified_kmh``
+      -> chaque km/h affiché porte un astérisque « * = estimation non validée » ;
+    - ``"masked"``     : tous les autres cas (défaut) -> km/h masqués.
     """
     if not cfg or not cfg.get("calibration"):
-        return False
+        return SPEED_MODE_MASKED
     speed = cfg.get("speed") or {}
-    return speed.get("calibration_status") == "verified" or bool(speed.get("show_unverified_kmh"))
+    if speed.get("calibration_status") == "verified":
+        return SPEED_MODE_VERIFIED
+    return SPEED_MODE_UNVERIFIED if speed.get("show_unverified_kmh") else SPEED_MODE_MASKED
+
+
+# Politique des alertes de vitesse
+SPEED_ALERTS_VERIFIED, SPEED_ALERTS_INDICATIVE = "verified", "indicative"
+SPEED_ALERTS_OFF, SPEED_ALERTS_NONE = "off", "none"
+
+
+def speed_alert_mode(cfg):
+    """Politique des alertes de vitesse (I2), sans toucher à SpeedLimitChecker :
+
+    - ``"none"``       : pas de calibration ou pas de limite -> aucune alerte ;
+    - ``"verified"``   : calibration vérifiée -> événements ``speeding`` ;
+    - ``"indicative"`` : calibration non vérifiée, ``speed.unverified_alerts``
+      = "indicative" (défaut) -> événements ``speeding_indicative`` ;
+    - ``"off"``        : calibration non vérifiée, ``unverified_alerts`` = "off"
+      -> aucune alerte (les estimations restent enregistrées).
+    """
+    speed = (cfg or {}).get("speed") or {}
+    if not (cfg or {}).get("calibration") or not speed.get("limit_kmh"):
+        return SPEED_ALERTS_NONE
+    if speed.get("calibration_status") == "verified":
+        return SPEED_ALERTS_VERIFIED
+    return SPEED_ALERTS_OFF if speed.get("unverified_alerts") == "off" else SPEED_ALERTS_INDICATIVE
+
+
+def speed_display_allowed(cfg):
+    """True si les km/h peuvent être affichés (vérifiés, ou estimations marquées *)."""
+    return speed_display_mode(cfg) != SPEED_MODE_MASKED
+
+
+def console_speed_text(event, mode):
+    """Vitesse d'un événement pour la sortie console, selon le mode d'affichage."""
+    kmh = event.get("speed_kmh")
+    if kmh is None:
+        text = "—"
+    elif mode == SPEED_MODE_MASKED:
+        text = "masquée (calibration non validée)"
+    elif mode == SPEED_MODE_UNVERIFIED:
+        text = f"{kmh}* (estimation non validée)"
+    else:
+        text = str(kmh)
+    if event.get("event_type") == SPEEDING_INDICATIVE:
+        text += " ; vitesse indicative (calibration non validée), pas une infraction"
+    elif event.get("event_type") == SPEEDING and mode != SPEED_MODE_VERIFIED:
+        text += " ; excès fondé sur une estimation non validée"
+    return text
 
 
 def to_common_format(vehicle, speed_kmh, timestamp, frame_index):
@@ -109,9 +170,47 @@ def save_image(path, image):
     return path
 
 
+class DuplicateMonitor:
+    """Diagnostic des DOUBLES DÉTECTIONS (membre 4), sans rien corriger.
+
+    Deux IDs présents à la même image avec des boîtes presque identiques
+    (IoU >= ``iou``, 0,6 par défaut) pendant au moins ``min_frames`` images sont très
+    probablement le même véhicule détecté deux fois (souvent « car » et
+    « truck » sur un même camion). Les comptages ne sont PAS modifiés : la
+    paire est seulement signalée (``quality.json``, historique), pour que
+    l'utilisateur sache qu'un véhicule a pu être compté deux fois."""
+
+    def __init__(self, iou=0.6, min_frames=3):
+        self.iou, self.min_frames = float(iou), int(min_frames)
+        self._pairs = {}                    # (a, b) -> [images, IoU max, 1re image]
+
+    def update(self, vehicles, frame):
+        for i, a in enumerate(vehicles):
+            for b in vehicles[i + 1:]:
+                v = box_iou(a["bbox"], b["bbox"])
+                if v >= self.iou:
+                    key = tuple(sorted((a["id"], b["id"])))
+                    rec = self._pairs.setdefault(key, [0, 0.0, frame])
+                    rec[0] += 1
+                    rec[1] = max(rec[1], v)
+
+    def report(self, counted_ids=()):
+        counted = set(counted_ids)
+        pairs = [{"ids": list(k), "frames": n, "max_iou": round(m, 3), "first_frame": f0,
+                  "both_counted": k[0] in counted and k[1] in counted}
+                 for k, (n, m, f0) in sorted(self._pairs.items()) if n >= self.min_frames]
+        return {"duplicate_pairs": pairs,
+                "possible_double_counts": sum(p["both_counted"] for p in pairs),
+                "iou_threshold": self.iou, "min_frames": self.min_frames}
+
+
 class AnalysisSession:
     """Une analyse de vidéo. ``run`` est bloquant : l'interface l'exécute dans
-    un thread secondaire et reçoit les images via ``on_frame``."""
+    un thread secondaire et reçoit les images via ``on_frame``.
+
+    ``display_layers`` : calques de l'IMAGE ENVOYÉE À ``on_frame`` (aperçu de
+    l'interface) ; la vidéo enregistrée garde toujours toutes les annotations.
+    Peut être modifié pendant l'analyse (lu à chaque image)."""
 
     def __init__(self, video_path, config, detector=None, db_path=None, output_dir=None):
         self.video_path = Path(video_path)
@@ -123,6 +222,8 @@ class AnalysisSession:
         self.analysis_id = None
         self.status = "idle"
         self.summary = None
+        self.display_layers = dict(ALL_LAYERS)
+        self.quality = None
 
     # ------------------------------------------------------------------
     def _build_detector(self):
@@ -147,6 +248,11 @@ class AnalysisSession:
         zone = self.cfg["congestion"].get("zone")
         if zone and any(not (0 <= x <= width and 0 <= y <= height) for x, y in zone):
             raise AnalysisError(f"La zone de congestion {zone} dépasse l'image ({width}x{height}).")
+        for lane in (self.cfg.get("wrong_way") or {}).get("lanes", []):
+            pts = lane.get("zone")
+            if pts and any(not (0 <= x <= width and 0 <= y <= height) for x, y in pts):
+                raise AnalysisError(f"La zone de la voie {lane.get('name')!r} {pts} dépasse "
+                                    f"l'image ({width}x{height}).")
 
     # ------------------------------------------------------------------
     def run(self, on_frame=None, stop_event=None, max_frames=None):
@@ -165,11 +271,19 @@ class AnalysisSession:
         calib = cfg.get("calibration")
         speed = SpeedEstimator(**calib) if calib else None
         calib_verified = bool(calib) and cfg["speed"]["calibration_status"] == "verified"
-        show_kmh = speed_display_allowed(cfg)
+        speed_mode = speed_display_mode(cfg)
+        show_kmh = speed_mode != SPEED_MODE_MASKED
         limit = cfg["speed"]["limit_kmh"]
+        # limite affichée dans la vidéo (statut de vitesse par véhicule)
+        speed_limit_pair = ((limit, cfg["speed"]["margin_kmh"], cfg["speed"]["demo_limit"])
+                            if speed and limit else None)
+        calib_status ="verified" if calib_verified else ("unverified" if calib else "absente")
+        alert_mode = speed_alert_mode(cfg)
+        # SpeedLimitChecker (membre 3) inchangé : seule sa création dépend de la politique
         checker = (SpeedLimitChecker(limit, cfg["speed"]["margin_kmh"],
                                      cfg["speed"]["min_consecutive"])
-                   if speed and limit else None)
+                   if speed and alert_mode in (SPEED_ALERTS_VERIFIED, SPEED_ALERTS_INDICATIVE)
+                   else None)
         tracker = VehicleTrackerCounter(line_y=int(cfg["line_y"]))
         stop_line = None
         if cfg.get("stop_line"):
@@ -180,7 +294,20 @@ class AnalysisSession:
                                          cfg["violations"]["min_red_duration_s"],
                                          cfg["violations"].get("allowed_directions"))
                if stop_line and self.traffic_light else None)
-        speed_recorder = SpeedViolationRecorder()
+        # Stabilisation (membre 4) entre SpeedEstimator et SpeedLimitChecker, inchangés
+        smoother = SpeedSmoother(int(cfg["speed"]["smoothing_window"])) if speed else None
+        # valeur affichée (rafraîchie toutes les 0,5 s de vidéo, état « calcul en cours »)
+        shown_speed = SpeedDisplay(calib["image_points"]) if speed else None
+        duplicates = DuplicateMonitor()
+        speed_recorder = SpeedViolationRecorder(
+            SPEEDING if alert_mode == SPEED_ALERTS_VERIFIED else SPEEDING_INDICATIVE, calib_status,
+            smoother=smoother, demo_limit=cfg["speed"]["demo_limit"])
+        ww_cfg = cfg.get("wrong_way")
+        wrong_way = (WrongWayDetector(ww_cfg["lanes"], ww_cfg["min_displacement_px"],
+                                      ww_cfg["min_observations"], ww_cfg["window"],
+                                      ww_cfg["max_angle_deg"], ww_cfg["max_gap_frames"],
+                                      ww_cfg["duplicate_iou"])
+                     if ww_cfg else None)
         cong_cfg = cfg["congestion"]
         congestion = CongestionMonitor(
             CongestionEstimator(cong_cfg["low_threshold"], cong_cfg["high_threshold"]),
@@ -188,7 +315,6 @@ class AnalysisSession:
         zone = CongestionZone(cong_cfg["zone"]) if cong_cfg.get("zone") else None
         aggregator = VehicleAggregator()
 
-        calib_status = "verified" if calib_verified else ("unverified" if calib else "absente")
         db = Database(self.db_path)
         self.analysis_id = db.create_analysis(
             self.video_path, info["fps"], frame_count, info["width"], info["height"],
@@ -235,9 +361,15 @@ class AnalysisSession:
                 for v in tracked:
                     x1, y1, x2, y2 = v["bbox"]
                     kmh = speed.update(v["id"], ((x1 + x2) / 2, y2), time_s) if speed else None
-                    vehicles.append(to_common_format(v, kmh, time_s, index))
+                    smooth = smoother.update(v["id"], kmh) if smoother else None
+                    common = to_common_format(v, kmh, time_s, index)
+                    vehicles.append({**common, "speed_smoothed_kmh": smooth,
+                                     "speed_display": shown_speed.update(
+                                         v["id"], smooth, common["ground_point"], time_s)
+                                     if shown_speed else None})
                     if checker:
-                        alert = checker.update(v["id"], kmh, time_s)
+                        # valeur stabilisée : une mesure aberrante isolée ne déclenche rien
+                        alert = checker.update(v["id"], smooth, time_s)
                         if alert:
                             speed_alerts.append(alert)
                 by_id = {v["id"]: v for v in vehicles}
@@ -248,7 +380,13 @@ class AnalysisSession:
                     events += red.update(vehicles, light)
                     if index % 30 == 0:
                         red.forget(tracker.tracks.keys())
+                if smoother and index % 30 == 0:
+                    smoother.forget(v["id"] for v in vehicles)
+                    shown_speed.forget(v["id"] for v in vehicles)
+                duplicates.update(vehicles, index)
                 events += speed_recorder.update(speed_alerts, by_id, index)
+                if wrong_way:
+                    events += wrong_way.update(vehicles, index)
                 # congestion : véhicules de la zone configurée (toute l'image sinon)
                 in_zone = zone.select(vehicles) if zone else vehicles
                 speeds = [v["speed_kmh"] for v in in_zone if v["speed_kmh"] is not None]
@@ -258,10 +396,23 @@ class AnalysisSession:
                     events.append(congestion_event(cong["event"], index))
                 aggregator.update(vehicles, counted_now)
 
-                flagged = (red.flagged_ids if red else set()) | speed_recorder.recorded_ids
-                annotated = annotate(frame, vehicles, tracker, stop_line, light,
-                                     self.traffic_light, cong, flagged, calib_verified,
-                                     index, time_s, show_kmh=show_kmh, congestion_zone=zone)
+                indicative = (speed_recorder.recorded_ids
+                              if speed_recorder.event_type == SPEEDING_INDICATIVE else set())
+                speeding_ids = speed_recorder.recorded_ids - indicative
+                wrong_ids = wrong_way.flagged_ids if wrong_way else set()
+                flagged = (red.flagged_ids if red else set()) | speeding_ids | wrong_ids
+                draw_args = (vehicles, tracker, stop_line, light, self.traffic_light, cong,
+                             flagged, calib_verified, index, time_s)
+                draw_kwargs = dict(show_kmh=show_kmh, congestion_zone=zone,
+                                   indicative_ids=indicative - flagged,
+                                   wrong_way=wrong_way, wrong_way_ids=wrong_ids,
+                                   speeding_ids=speeding_ids, speed_enabled=speed is not None,
+                                   speed_limit=speed_limit_pair,
+                                   speed_zone=calib["image_points"] if speed else None)
+                annotated = annotate(frame, *draw_args, **draw_kwargs)
+                layers = dict(self.display_layers)
+                preview = (annotated if all(layers.get(k, True) for k in ALL_LAYERS)
+                           else annotate(raw.copy(), *draw_args, layers=layers, **draw_kwargs))
                 new_events = []
                 for ev in events:
                     ev_dict = ev.to_dict()
@@ -285,7 +436,8 @@ class AnalysisSession:
                         x1, y1, x2, y2, v["direction"] or "",
                         "" if v["speed_kmh"] is None else round(v["speed_kmh"], 1),
                         int(v["id"] in counted_now), light.state if light else "",
-                        calib_status])))
+                        calib_status,
+                        "" if v["speed_smoothed_kmh"] is None else round(v["speed_smoothed_kmh"], 1)])))
                 if writer:
                     writer.write(annotated)
                 if index % 50 == 0:
@@ -294,7 +446,7 @@ class AnalysisSession:
                 if on_frame:
                     elapsed = time.perf_counter() - t_start
                     summary = tracker.get_summary()
-                    on_frame(annotated, {
+                    on_frame(preview, {
                         "analysis_id": self.analysis_id, "frame": index, "time_s": time_s,
                         "frame_count": frame_count,
                         "progress": processed / frame_count if frame_count else None,
@@ -302,12 +454,21 @@ class AnalysisSession:
                         **summary, "light": light.to_dict() if light else None,
                         "congestion": {k: cong[k] for k in ("level", "vehicle_count", "congested")},
                         "vehicles": [{**aggregator.get(v["id"]), "current_speed_kmh":
-                                      None if v["speed_kmh"] is None else round(v["speed_kmh"], 1)}
+                                      None if v["speed_kmh"] is None else round(v["speed_kmh"], 1),
+                                      "smoothed_speed_kmh": None if v["speed_smoothed_kmh"] is None
+                                      else round(v["speed_smoothed_kmh"], 1),
+                                      "speed_state": (v["speed_display"] or (None,))[0]}
                                      for v in vehicles],
+                        "video_fps": info["fps"],
                         "new_events": new_events, "calibration_verified": calib_verified,
                         "speed_available": speed is not None, "show_kmh": show_kmh,
+                        "speed_mode": speed_mode, "speed_alert_mode": alert_mode,
                         "congestion_zone": zone is not None,
                         "undetermined_crossings": len(red.undetermined_ids) if red else 0,
+                        "wrong_way_enabled": wrong_way is not None,
+                        "speed_smoothing_window": smoother.window if smoother else None,
+                        "active_alerts": active_alerts(vehicles, wrong_ids, speeding_ids,
+                                                       indicative - flagged),
                     })
             else:
                 self.status = "completed"
@@ -322,6 +483,19 @@ class AnalysisSession:
             if writer:
                 writer.release()
             self.summary = tracker.get_summary()
+            # qualité : doubles détections suspectées et alertes de contresens écartées
+            # comme doublons (ce qui relie le nombre brut d'alertes au nombre enregistré)
+            self.quality = {**duplicates.report(tracker.counted_ids),
+                            "wrong_way_duplicates_suppressed":
+                                {str(k): v for k, v in (wrong_way.duplicates if wrong_way else {}).items()},
+                            "video_fps": info["fps"], "frames_processed": processed,
+                            "time_basis": "temps video = index image / fps (pas le temps de traitement)"}
+            try:
+                import json
+                (out_dir / "quality.json").write_text(json.dumps(self.quality, indent=1),
+                                                      encoding="utf-8")
+            except OSError:
+                pass
             db.save_vehicles(self.analysis_id, aggregator.rows())
             db.finish_analysis(self.analysis_id, self.status if self.status != "running" else "error",
                                self.summary, frames_processed=processed,
@@ -329,7 +503,7 @@ class AnalysisSession:
                                tracks_csv=project_relative(tracks_csv))
             db.close()
         return {"analysis_id": self.analysis_id, "status": self.status,
-                "frames_processed": processed, **self.summary,
+                "frames_processed": processed, **self.summary, "quality": self.quality,
                 "output_dir": str(out_dir), "output_video": str(video_out) if video_out else None,
                 "tracks_csv": str(tracks_csv)}
 
@@ -349,53 +523,342 @@ def _put(img, text, org, color, scale=0.5, thickness=1):
     cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA)
 
 
-def annotate(frame, vehicles, tracker, stop_line, light, light_source, congestion,
-             flagged_ids, calib_verified, index, time_s, show_kmh=True, congestion_zone=None):
-    """``show_kmh=False`` : les km/h ne sont pas écrits (calibration non validée).
-    ``congestion_zone`` : CongestionZone dessinée si fournie."""
-    h, w = frame.shape[:2]
-    if congestion_zone is not None:
+def active_alerts(vehicles, wrong_way_ids, speeding_ids, indicative_ids):
+    """Alertes des véhicules PRÉSENTS dans l'image (bandeaux vidéo/interface)."""
+    present = [v["id"] for v in vehicles]
+    return {"wrong_way": [t for t in present if t in wrong_way_ids],
+            "speeding": [t for t in present if t in speeding_ids],
+            "speeding_indicative": [t for t in present if t in indicative_ids]}
+
+
+def displayed_speed(v):
+    """Vitesse affichée : valeur stabilisée si le lissage est actif, sinon brute."""
+    return v["speed_smoothed_kmh"] if "speed_smoothed_kmh" in v else v["speed_kmh"]
+
+
+SPEED_STATUS_COLORS = {"normale": (230, 230, 230), "indicative": INDICATIVE_COLOR,
+                       "depassement": SPEEDING_COLOR, "n/d": (170, 170, 170)}
+
+
+def speed_status(kmh, limit_kmh, margin_kmh, calib_verified):
+    """Statut de vitesse d'un véhicule à l'image courante (affichage seulement).
+
+    - None : pas de limite configurée, ou vitesse indisponible ;
+    - "normale" : vitesse stabilisée <= limite + marge ;
+    - "indicative" : au-dessus du seuil mais calibration NON vérifiée
+      (jamais un excès confirmé) ;
+    - "depassement" : au-dessus du seuil avec une calibration vérifiée
+      (dépassement POTENTIEL, à vérifier).
+    L'alerte enregistrée reste décidée par SpeedLimitChecker (mesures
+    consécutives) ; ce statut ne crée aucun événement."""
+    if kmh is None or limit_kmh is None:
+        return None
+    if kmh <= limit_kmh + (margin_kmh or 0.0):
+        return "normale"
+    return "depassement" if calib_verified else "indicative"
+
+
+SPEED_STATUS_TEXT = {"normale": "vitesse normale", "indicative": "vitesse indicative",
+                     "depassement": "depassement potentiel"}
+
+# États d'affichage de la vitesse d'un véhicule (affichage seulement, aucun calcul)
+SPEED_STATE_MEASURED = "mesure"        # valeur stabilisée disponible
+SPEED_STATE_WARMUP = "calcul"          # dans la zone calibrée, pas encore assez de recul
+SPEED_STATE_OUTSIDE = "hors_zone"      # hors du quadrilatère de calibration : jamais de mesure
+SPEED_STATE_UNSTABLE = "instable"      # valeur non plausible : non affichée
+SPEED_STATE_TEXT = {SPEED_STATE_WARMUP: "calcul en cours...",
+                    SPEED_STATE_OUTSIDE: "hors zone de mesure",
+                    SPEED_STATE_UNSTABLE: "mesure instable"}
+MAX_PLAUSIBLE_KMH = 250.0              # au-delà : saut de boîte ou d'ID, pas une vitesse
+
+
+class SpeedDisplay:
+    """Valeur de vitesse AFFICHÉE par véhicule (membre 4, affichage seulement).
+
+    - la valeur vient du lissage (médiane glissante) ; elle n'est rafraîchie
+      à l'écran qu'au plus toutes les ``refresh_s`` secondes de temps vidéo,
+      pour que les chiffres restent lisibles (pas de clignotement) ;
+    - un véhicule dont le point au sol est hors du quadrilatère de calibration
+      est « hors zone de mesure » (SpeedEstimator n'y mesure jamais) ; dans la
+      zone, sans valeur encore : « calcul en cours » ;
+    - une valeur > ``max_kmh`` n'est jamais affichée (« mesure instable »).
+    Les valeurs enregistrées (tracks.csv, base, alertes) ne changent pas."""
+
+    def __init__(self, zone_points=None, refresh_s=0.5, max_kmh=MAX_PLAUSIBLE_KMH):
         import numpy as np
-        pts = np.array(congestion_zone.as_int_points(), dtype=np.int32).reshape(-1, 1, 2)
-        cv2.polylines(frame, [pts], True, (200, 120, 255), 2)
-        x0, y0 = congestion_zone.as_int_points()[0]
-        _put(frame, "zone congestion", (x0 + 4, max(40, y0 + 16)), (200, 120, 255), 0.45)
-    # ligne de comptage (membre 2)
-    cv2.line(frame, (0, tracker.line_y), (w, tracker.line_y), (255, 160, 0), 2)
-    _put(frame, "comptage", (5, max(12, tracker.line_y - 6)), (255, 160, 0), 0.45)
-    # ligne d'arrêt, colorée selon l'état du feu
-    if stop_line:
-        color = STATE_COLORS.get(light.state if light else "unknown")
-        a, b = stop_line.as_int_points()
-        cv2.line(frame, a, b, color, 3)
-        _put(frame, "ligne d'arret", (a[0], max(12, a[1] - 6)), color, 0.45)
-    # ROI du feu
-    roi = getattr(light_source, "roi", None)
-    if roi and light:
-        x1, y1, x2, y2 = (int(v) for v in roi)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), STATE_COLORS[light.state], 2)
+        self.zone = (np.array(zone_points, dtype=np.float32).reshape(-1, 1, 2)
+                     if zone_points else None)
+        self.refresh_s = float(refresh_s)
+        self.max_kmh = float(max_kmh)
+        self._shown = {}               # tid -> (valeur affichée, temps vidéo)
+
+    def in_zone(self, point):
+        if self.zone is None:
+            return True
+        return cv2.pointPolygonTest(self.zone, (float(point[0]), float(point[1])), False) >= 0
+
+    def update(self, track_id, kmh, ground_point, time_s):
+        """(état, valeur affichée ou None)."""
+        if kmh is None:
+            self._shown.pop(track_id, None)
+            state = SPEED_STATE_WARMUP if self.in_zone(ground_point) else SPEED_STATE_OUTSIDE
+            return state, None
+        if kmh > self.max_kmh:
+            return SPEED_STATE_UNSTABLE, None
+        last = self._shown.get(track_id)
+        if last is None or time_s - last[1] >= self.refresh_s - 1e-9 or time_s < last[1]:
+            last = (float(kmh), time_s)
+            self._shown[track_id] = last
+        return SPEED_STATE_MEASURED, last[0]
+
+    def forget(self, present_ids):
+        keep = set(present_ids)
+        for tid in [t for t in self._shown if t not in keep]:
+            del self._shown[tid]
+
+
+def speed_label(v, speed_enabled, show_kmh, calib_verified, limit_kmh=None, margin_kmh=None):
+    """Ligne de vitesse d'un véhicule : (texte, statut) ou None (pas de calibration).
+
+    Aucune valeur n'est inventée :
+    - « calcul en cours... » : dans la zone calibrée, moins de 3 estimations ;
+    - « hors zone de mesure » : hors du quadrilatère de calibration ;
+    - « mesure instable » : valeur non plausible (> 250 km/h) ;
+    - « vitesse masquee » : km/h non affichés (calibration non validée et
+      affichage des estimations désactivé).
+    Calibration vérifiée : « 87 km/h ». Non vérifiée : « ~87 km/h est. »
+    (ESTIMATION). Au-dessus de limite + marge : « > seuil »."""
+    if not speed_enabled:
+        return None
+    state, kmh = v.get("speed_display") or (None, displayed_speed(v))
+    if state is None:
+        state = SPEED_STATE_MEASURED if kmh is not None else SPEED_STATE_WARMUP
+    if state != SPEED_STATE_MEASURED or kmh is None:
+        return SPEED_STATE_TEXT.get(state, SPEED_STATE_TEXT[SPEED_STATE_WARMUP]), "n/d"
+    if not show_kmh:
+        return "vitesse masquee", "n/d"
+    status = speed_status(kmh, limit_kmh, margin_kmh, calib_verified) or "normale"
+    text = f"{kmh:.0f} km/h" if calib_verified else f"~{kmh:.0f} km/h est."
+    if status in ("indicative", "depassement"):
+        text += " > seuil"
+    return text, status
+
+
+def text_scale(height):
+    """Taille du texte proportionnelle à la hauteur de l'image : l'étiquette
+    garde à peu près la même taille une fois l'image réduite à l'écran."""
+    scale = max(0.5, min(1.4, 0.85 * height / 720.0))
+    return scale, (2 if scale >= 0.75 else 1)
+
+
+def _label_box(img, lines, x, y_bottom, scale, thick):
+    """Taille (w, h) d'un bloc de lignes de texte."""
+    w = h = 0
+    for text, *_ in lines:
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        w, h = max(w, tw + 8), h + th + base + 6
+    return w, h
+
+
+def _draw_label(img, lines, x, y_top, scale, thick):
+    """Bloc d'étiquette : chaque ligne sur fond plein (couleur de fond, couleur du texte)."""
+    H, W = img.shape[:2]
+    y = y_top
+    for text, fg, bg in lines:
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        x0, x1 = max(0, x), min(W - 1, x + tw + 8)
+        y0, y1 = max(0, y), min(H - 1, y + th + base + 6)
+        if x1 > x0 and y1 > y0:
+            if bg is None:
+                roi = img[y0:y1, x0:x1]
+                roi[:] = (roi * 0.25).astype(roi.dtype)
+            else:
+                cv2.rectangle(img, (x0, y0), (x1, y1), bg, -1)
+        cv2.putText(img, text, (x0 + 4, y + th + 3), cv2.FONT_HERSHEY_SIMPLEX, scale, fg,
+                    thick, cv2.LINE_AA)
+        y += th + base + 6
+
+
+def _draw_lanes(frame, wrong_way):
+    import numpy as np
+    h, w = frame.shape[:2]
+    for lane in wrong_way.lanes:
+        if lane.zone is not None:
+            pts = lane.zone.as_int_points()
+            cv2.polylines(frame, [np.array(pts, dtype=np.int32).reshape(-1, 1, 2)], True,
+                          LANE_COLOR, 1)
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+        else:
+            cx, cy = w / 2, h / 2
+        ux, uy = lane.unit
+        a = (int(cx - 25 * ux), int(cy - 25 * uy))
+        b = (int(cx + 25 * ux), int(cy + 25 * uy))
+        cv2.arrowedLine(frame, a, b, LANE_COLOR, 2, tipLength=0.35)
+        _put(frame, f"{lane.name}: sens autorise", (int(cx) - 40, int(cy) + 40), LANE_COLOR, 0.4)
+
+
+ALL_LAYERS = {"boxes": True, "labels": True, "zones": True}
+
+
+def _dashed_polygon(frame, points, color, dash=14, thickness=2):
+    import numpy as np
+    pts = [np.array(p, dtype=float) for p in points]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        length = float(np.linalg.norm(b - a))
+        for start in np.arange(0, length, dash * 2):
+            p = a + (b - a) * (start / length)
+            q = a + (b - a) * (min(start + dash, length) / length)
+            cv2.line(frame, tuple(int(v) for v in p), tuple(int(v) for v in q), color, thickness,
+                     cv2.LINE_AA)
+
+
+def annotate(frame, vehicles, tracker, stop_line, light, light_source, congestion,
+             flagged_ids, calib_verified, index, time_s, show_kmh=True, congestion_zone=None,
+             indicative_ids=(), wrong_way=None, wrong_way_ids=(), speeding_ids=(),
+             speed_enabled=False, speed_limit=None, layers=None, speed_zone=None):
+    """Image annotée.
+
+    ``show_kmh=False`` : les km/h ne sont pas écrits (calibration non validée).
+    ``speed_enabled`` : une calibration existe ; chaque véhicule reçoit alors,
+    AU-DESSUS de sa boîte, son ID, sa catégorie et une ligne de vitesse
+    (valeur stabilisée + statut, « calcul en cours... », « hors zone de mesure »).
+    ``speed_limit`` : (limite, marge[, démo]) en km/h, affichées dans le bandeau
+    (« Limite DEMO » si la limite est un réglage de démonstration).
+    ``congestion_zone`` : CongestionZone dessinée si fournie.
+    ``speed_zone`` : quadrilatère de calibration (zone où les vitesses sont
+    mesurées), dessiné en pointillés cyan.
+    ``wrong_way`` : WrongWayDetector (voies et sens autorisés dessinés) ;
+    ``wrong_way_ids`` / ``speeding_ids`` : bandeaux et étiquettes distincts.
+    ``layers`` : calques affichés {"boxes", "labels", "zones"} (tous par défaut) ;
+    les bandeaux d'information et d'alerte restent toujours visibles."""
+    import numpy as np
+    layers = {**ALL_LAYERS, **(layers or {})}
+    h, w = frame.shape[:2]
+    scale, thick = text_scale(h)
+    small = max(0.4, scale * 0.8)
+    if layers["zones"]:
+        if wrong_way is not None:
+            _draw_lanes(frame, wrong_way)
+        same_zone = False
+        if congestion_zone is not None:
+            zone_pts = congestion_zone.as_int_points()
+            same_zone = speed_zone is not None and [list(map(int, p)) for p in speed_zone] == \
+                [list(p) for p in zone_pts]
+            pts = np.array(zone_pts, dtype=np.int32).reshape(-1, 1, 2)
+            cv2.polylines(frame, [pts], True, (200, 120, 255), 2)
+            x0, y0 = zone_pts[0]
+            _put(frame, "zone congestion + mesure vitesse" if same_zone else "zone congestion",
+                 (x0 + 4, max(40, y0 + 16)), (200, 120, 255), small)
+        if speed_zone is not None and not same_zone:
+            _dashed_polygon(frame, speed_zone, (230, 210, 40))
+            x0, y0 = (int(v) for v in speed_zone[0])
+            _put(frame, "zone de mesure de vitesse", (x0 + 4, max(40, y0 + 16)), (230, 210, 40), small)
+        # ligne de comptage (membre 2)
+        cv2.line(frame, (0, tracker.line_y), (w, tracker.line_y), (255, 160, 0), 2)
+        _put(frame, "comptage", (5, max(12, tracker.line_y - 6)), (255, 160, 0), small)
+        # ligne d'arrêt, colorée selon l'état du feu
+        if stop_line:
+            color = STATE_COLORS.get(light.state if light else "unknown")
+            a, b = stop_line.as_int_points()
+            cv2.line(frame, a, b, color, 3)
+            _put(frame, "ligne d'arret", (a[0], max(12, a[1] - 6)), color, small)
+        # ROI du feu
+        roi = getattr(light_source, "roi", None)
+        if roi and light:
+            x1, y1, x2, y2 = (int(v) for v in roi)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), STATE_COLORS[light.state], 2)
+    present = [v["id"] for v in vehicles]
+    banners = [(ids, banner, color) for ids, banner, color in (
+        ([t for t in present if t in wrong_way_ids], WRONG_WAY_BANNER, WRONG_WAY_COLOR),
+        ([t for t in present if t in speeding_ids], SPEEDING_BANNER, SPEEDING_COLOR)) if ids]
+    # bandeau d'information (une ou deux lignes selon la largeur)
+    parts = [f"t={time_s:6.1f}s", f"Total:{tracker.total_count}"]
+    if light:
+        parts.append(f"Feu:{STATE_LABELS_FR[light.state]}"
+                     + (f"({light.source})" if light.source != "hsv" else ""))
+    parts.append(f"Trafic:{congestion['level']}" + ("(zone)" if congestion_zone is not None else ""))
+    if speed_enabled and speed_limit and speed_limit[0] is not None:
+        demo = len(speed_limit) > 2 and speed_limit[2]
+        parts.append(f"Limite{' DEMO' if demo else ''}:{speed_limit[0]:.0f}km/h"
+                     f"(+{speed_limit[1] or 0:.0f})")
+    if speed_enabled:
+        parts.append("Vitesses calibrees" if calib_verified else
+                     ("Vitesses estimees (~ est. : calibration non verifiee)" if show_kmh
+                      else "Vitesses masquees (calibration non validee)"))
+    else:
+        parts.append("Vitesse : scene non calibree")
+    lines, cur = [], ""
+    for part in parts:
+        cand = (cur + "  " + part).strip()
+        if cur and cv2.getTextSize(cand, cv2.FONT_HERSHEY_SIMPLEX, small, 1)[0][0] > w - 12:
+            lines.append(cur)
+            cur = part
+        else:
+            cur = cand
+    lines.append(cur)
+    line_h = cv2.getTextSize("Ag", cv2.FONT_HERSHEY_SIMPLEX, small, 1)[0][1] + 10
+    head_h = line_h * len(lines) + 4
+    top = head_h + 22 * len(banners)       # hauteur du bandeau et des alertes
+    placed = []                            # rectangles d'étiquettes déjà posés
     for v in vehicles:
         x1, y1, x2, y2 = (int(n) for n in v["bbox"])
-        color = (0, 0, 255) if v["id"] in flagged_ids else (0, 220, 0)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-        label = f"#{v['id']} {v['class']}"
-        if v["speed_kmh"] is not None and show_kmh:
-            label += f" {v['speed_kmh']:.0f}km/h" + ("" if calib_verified else "*")
-        _put(frame, label, (x1, max(14, y1 - 5)), color, 0.45)
-    # bandeau d'information
-    cv2.rectangle(frame, (0, 0), (w, 26), (30, 30, 30), -1)
-    text = f"t={time_s:6.1f}s  Total:{tracker.total_count}"
-    if light:
-        text += f"  Feu:{STATE_LABELS_FR[light.state]}"
-        if light.source != "hsv":
-            text += f"({light.source})"
-    text += f"  Trafic:{congestion['level']}" + ("(zone)" if congestion_zone is not None else "")
-    _put(frame, text, (6, 18), (255, 255, 255), 0.5)
+        # rouge : alerte (contresens, feu) ; magenta : excès de vitesse (calibration
+        # vérifiée) ; orange : vitesse indicative (calibration non validée)
+        tid = v["id"]
+        color = (WRONG_WAY_COLOR if tid in wrong_way_ids
+                 else SPEEDING_COLOR if tid in speeding_ids
+                 else (0, 0, 255) if tid in flagged_ids
+                 else INDICATIVE_COLOR if tid in indicative_ids else (0, 220, 0))
+        if layers["boxes"]:
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3 if tid in wrong_way_ids else 2)
+        if not layers["labels"]:
+            continue
+        label = f"#{tid} {v['class']}"
+        limit, margin = speed_limit[:2] if speed_limit else (None, None)
+        second = speed_label(v, speed_enabled, show_kmh, calib_verified, limit, margin)
+        if second is None:                 # pas de calibration : comportement d'origine
+            kmh = displayed_speed(v)
+            if kmh is not None and show_kmh:
+                label += f" {kmh:.0f}km/h" + ("" if calib_verified else "*")
+        tags = (["CONTRESENS"] if tid in wrong_way_ids else []) + \
+               (["EXCES"] if tid in speeding_ids else []) + \
+               (["indicatif"] if tid in indicative_ids else [])
+        if tags:
+            label += " " + " ".join(tags)
+        block = [(label, (0, 0, 0) if color == (0, 220, 0) else (255, 255, 255), color)]
+        if second is not None:
+            text, status = second
+            block.append((text, SPEED_STATUS_COLORS.get(status, (230, 230, 230)), None))
+        bw, bh = _label_box(frame, block, x1, y1, scale, thick)
+        # AU-DESSUS de la boîte ; décalé vers le haut si une autre étiquette est là ;
+        # dans le haut de la boîte s'il n'y a pas la place sous les bandeaux
+        bx = min(max(0, x1), max(0, w - bw))
+        by = y1 - bh - 2
+        for _ in range(3):
+            if by >= top and not any(bx < px + pw and px < bx + bw and by < py + ph and py < by + bh
+                                     for px, py, pw, ph in placed):
+                break
+            by -= bh // 2 + 2
+        if by < top:
+            by = max(top, y1) + 2
+        placed.append((bx, by, bw, bh))
+        _draw_label(frame, block, bx, by, scale, thick)
+    cv2.rectangle(frame, (0, 0), (w, head_h), (30, 30, 30), -1)
+    for i, text in enumerate(lines):
+        cv2.putText(frame, text, (6, 4 + line_h * (i + 1) - 6), cv2.FONT_HERSHEY_SIMPLEX, small,
+                    (255, 255, 255), 1, cv2.LINE_AA)
+    y = head_h
+    for ids, banner, color in banners:
+        cv2.rectangle(frame, (0, y), (w, y + 22), color, -1)
+        cv2.putText(frame, f"{banner} (potentiel) : " + ", ".join(f"#{t}" for t in ids),
+                    (6, y + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        y += 22
     footer = DISCLAIMER
     if any(v["speed_kmh"] is not None for v in vehicles) and not calib_verified:
         footer += (" | *vitesse non validee (calibration non verifiee)" if show_kmh
                    else " | " + SPEED_MASKED_TEXT)
-    _put(frame, footer, (6, h - 8), (0, 255, 255), 0.42)
+    _put(frame, footer, (6, h - 8), (0, 255, 255), min(small, 0.42 * w / 640))
     return frame
 
 
@@ -405,21 +868,73 @@ def capture_image(raw_frame, event, show_kmh=True, calibration_verified=True):
     ``calibration_verified=False`` : un excès de vitesse est signalé comme fondé
     sur une estimation non validée."""
     img = raw_frame.copy()
+    indicative = event.event_type == SPEEDING_INDICATIVE
+    color = (0, 165, 255) if indicative else (0, 0, 255)   # orange : indication, pas une alerte
+    if event.event_type == WRONG_WAY:
+        return _wrong_way_capture(img, event)
     if event.bbox:
         x1, y1, x2, y2 = (int(n) for n in event.bbox)
-        cv2.rectangle(img, (x1, y1), (x2, y2), (0, 0, 255), 3)
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, 3)
     text = f"{EVENT_LABELS_FR.get(event.event_type, event.event_type)} t={event.timestamp:.1f}s"
     if event.track_id is not None:
         text += f" #{event.track_id} {event.vehicle_class}"
-    if event.speed_kmh is not None and event.event_type != CONGESTION and show_kmh:
-        text += f" {event.speed_kmh:.0f} km/h"
+    has_speed = event.speed_kmh is not None and event.event_type != CONGESTION
+    if has_speed and show_kmh:
+        text += f" {event.speed_kmh:.0f}{'' if calibration_verified else '*'} km/h"
     if event.event_type == RED_LIGHT:
         text += " feu rouge"
-    _put(img, text, (8, 22), (0, 0, 255), 0.6, 2)
-    if event.speed_kmh is not None and event.event_type != CONGESTION and not show_kmh:
+    _put(img, text, (8, 22), color, 0.6, 2)
+    if has_speed and not show_kmh:
         _put(img, SPEED_MASKED_TEXT, (8, 46), (0, 255, 255), 0.5)
-    if event.event_type == SPEEDING and not calibration_verified:
+    elif has_speed and not calibration_verified:
+        _put(img, SPEED_UNVERIFIED_TEXT, (8, 46), (0, 255, 255), 0.5)
+    if indicative:
+        _put(img, SPEEDING_INDICATIVE_TEXT, (8, 68), (0, 255, 255), 0.5)
+    elif event.event_type == SPEEDING and not calibration_verified:
         _put(img, SPEEDING_UNVERIFIED_TEXT, (8, 68), (0, 255, 255), 0.5)
+    limit_line = speed_limit_text(event)
+    if limit_line:
+        _put(img, limit_line, (8, 90), (0, 255, 255), 0.5)
+    _put(img, DISCLAIMER, (8, img.shape[0] - 10), (0, 255, 255), 0.5)
+    return img
+
+
+def speed_limit_text(event):
+    """Ligne « limite + marge = seuil » d'une capture de vitesse (None sinon).
+    « Limite DEMO » si la limite est un réglage de démonstration."""
+    if event.event_type not in (SPEEDING, SPEEDING_INDICATIVE) or event.speed_limit_kmh is None:
+        return None
+    d = event.details or {}
+    margin = d.get("margin_kmh") or 0.0
+    demo = " DEMO" if d.get("demo_limit") else ""
+    return (f"Limite{demo} {event.speed_limit_kmh:g} km/h + marge {margin:g} = seuil "
+            f"{event.speed_limit_kmh + margin:g} km/h ; {d.get('consecutive', '?')} mesures "
+            "consecutives au-dessus")
+
+
+def _wrong_way_capture(img, event):
+    d = event.details or {}
+    if event.bbox:
+        x1, y1, x2, y2 = (int(n) for n in event.bbox)
+        cv2.rectangle(img, (x1, y1), (x2, y2), WRONG_WAY_COLOR, 3)
+    g, vec = d.get("ground_point"), d.get("observed_vector_px")
+    if g and vec:     # déplacement observé sur la fenêtre (flèche rouge)
+        cv2.arrowedLine(img, (int(g[0] - vec[0]), int(g[1] - vec[1])), (int(g[0]), int(g[1])),
+                        WRONG_WAY_COLOR, 2, tipLength=0.25)
+    ev = d.get("expected_vector")
+    if g and ev:      # sens autorisé de la voie (flèche cyan)
+        cv2.arrowedLine(img, (int(g[0]), int(g[1])),
+                        (int(g[0] + 40 * ev[0]), int(g[1] + 40 * ev[1])), LANE_COLOR, 2,
+                        tipLength=0.3)
+    text = f"{EVENT_LABELS_FR[WRONG_WAY]} t={event.timestamp:.1f}s"
+    if event.track_id is not None:
+        text += f" #{event.track_id} {event.vehicle_class}"
+    _put(img, text, (8, 22), WRONG_WAY_COLOR, 0.6, 2)
+    _put(img, f"sens observe : {d.get('observed_direction')}  /  sens autorise : "
+              f"{d.get('expected_direction')} ({d.get('lane')})", (8, 46), (0, 255, 255), 0.5)
+    _put(img, f"deplacement {d.get('displacement_px')} px sur {d.get('window_frames')} observations, "
+              f"{d.get('consecutive_observations')} observations consecutives",
+         (8, 68), (0, 255, 255), 0.5)
     _put(img, DISCLAIMER, (8, img.shape[0] - 10), (0, 255, 255), 0.5)
     return img
 
@@ -449,13 +964,16 @@ def main(argv=None):
     def show(frame, state):
         if state["new_events"]:
             for e in state["new_events"]:
-                vitesse = (e["speed_kmh"] if state.get("show_kmh") or e["speed_kmh"] is None
-                           else "masquée (calibration non validée)")
-                if e["event_type"] == SPEEDING and not state.get("calibration_verified"):
-                    vitesse = f"{vitesse} ; excès fondé sur une estimation non validée"
-                print(f"  [ALERTE POTENTIELLE] {EVENT_LABELS_FR.get(e['event_type'])} "
-                      f"t={e['timestamp']:.2f}s id={e['track_id']} classe={e['vehicle_class']} "
-                      f"vitesse={vitesse} feu={e['light_state']}")
+                vitesse = console_speed_text(e, state.get("speed_mode", SPEED_MODE_MASKED))
+                line = (f"  [ALERTE POTENTIELLE] {EVENT_LABELS_FR.get(e['event_type'])} "
+                        f"t={e['timestamp']:.2f}s id={e['track_id']} classe={e['vehicle_class']} ")
+                if e["event_type"] == WRONG_WAY:
+                    d = e.get("details") or {}
+                    line += (f"sens observé={d.get('observed_direction')} "
+                             f"sens autorisé={d.get('expected_direction')} voie={d.get('lane')}")
+                else:
+                    line += f"vitesse={vitesse} feu={e['light_state']}"
+                print(line)
         if args.show:
             cv2.imshow("Analyse (q pour quitter)", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):

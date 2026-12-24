@@ -1,5 +1,14 @@
 # Audit technique final : Système intelligent de surveillance du trafic
 
+> **Document historique : audit du commit `37d0bec`** ; contenu inchangé (seul ce bandeau a été ajouté).
+> Corrigé ensuite dans `f03f4a9` (voir `RAPPORT_CORRECTIONS.md`, sections 1 et
+> 1.8) : I2 (km/h masqués), I3 (zone de congestion configurable, toujours non
+> évaluée sur vidéo dense), m1 (onglet Statistiques), m2 (`allowed_directions`),
+> m5 (versions de numpy et OpenCV), m8 (nombre de tests), m7 en partie (boutons
+> d'export testés). **Toujours ouverts** : I1 (feu non validé sur un vrai feu),
+> m3, m4, m6, m9 et les limites de validation réelle (`README.md`, section 11).
+> Travaux postérieurs à `f03f4a9` : `RAPPORT_CORRECTIONS.md`, sections 7 à 11.
+
 - **Objet** : commit `37d0bec30f0e8b27e240b7e012d9fd9d06d1e22a`, branche `feature/violations-ui`.
 - **Date** : 23/12/2026.
 - **Référentiel** : cahier des charges v1.0 du 29/10/2026.

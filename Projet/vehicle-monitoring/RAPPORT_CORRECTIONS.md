@@ -1,5 +1,13 @@
 # Rapport de corrections après l'audit final
 
+> **Portée.** Sections 1 à 6 : corrections du commit `f03f4a9` (après
+> `AUDIT_FINAL.md`). Section 7 : corrections **postérieures à `f03f4a9`**, après
+> l'audit de compatibilité entre modules (revue simulée des membres 2 et 3). Section 8
+> (23/12/2026) : implémentation de I2 et m2, non commitée. Section 9
+> (23/12/2026) : assistant documentaire (RAG) et explicabilité, non commités.
+> Section 10 (23/12/2026) : excès de vitesse stabilisés et contresens, non commités.
+> Section 11 (23/12/2026) : stabilisation finale avant présentation, non commitée.
+
 - **Base** : commit `37d0bec` sur la branche `feature/violations-ui`, branche
   inchangée. Les corrections forment un 2ᵉ commit local, sans push.
 - **Référence** : `AUDIT_FINAL.md` (verdict « prêt avec réserves »).
@@ -333,3 +341,1141 @@ retrouver l'ancien affichage avec astérisque, il faut mettre
     accord.
 - Pour rappel, `SpeedLimitChecker` est déjà signalé comme « à relire par le
   membre 3 ».
+
+
+---
+
+## 7. Corrections postérieures à `f03f4a9` (audit de compatibilité entre modules)
+
+L'audit de compatibilité a été fait en lecture seule sur `f03f4a9` ; ses
+résultats ont été donnés dans la conversation et ne sont pas dans un fichier
+séparé. Il simulait la revue des membres 2 et 3 et a relevé :
+- I1 : sens et catégorie qui peuvent différer entre le tableau de bord et les
+  statistiques ou les CSV (scénario P2) ;
+- I2 : excès de vitesse générés sur des estimations non validées ;
+- m1 : astérisque absent avec `show_unverified_kmh: true` ;
+- m2 : `allowed_directions` fondé sur le sens du centre ;
+- m5 : zones de congestion auto-intersectées ou à coordonnées booléennes
+  acceptées ;
+- m7 : rapports périmés.
+
+I1, m1, m5 et m7 sont corrigés ici. I2 et m2 sont **analysés mais non
+implémentés**, en attente de décision.
+
+### 7.1 I1 : une seule source de vérité pour les comptages
+
+- **Cause.**
+  - Le tableau de bord et `analyses.by_*_json` viennent du tracker (membre 2) :
+    classe et sens **au franchissement**.
+  - `VehicleAggregator` (membre 4), qui alimente la table `vehicles`,
+    `vehicules.csv`, `statistiques.csv` et l'onglet Statistiques, prenait la
+    **classe majoritaire** et le **dernier sens non nul**.
+- **Correction** (`src/statistics.py`, `VehicleAggregator` uniquement).
+  - À l'image où le véhicule est compté, l'agrégateur fige `counted_class` et
+    `counted_direction`, c'est-à-dire la classe et le sens que le tracker reçoit
+    à cette image et ajoute à ses compteurs.
+  - Pour un véhicule compté, `vehicle_class` et `direction` valent ces valeurs
+    figées. Pour un véhicule non compté, la règle descriptive précédente est
+    conservée.
+  - `tracking_count.py` n'est pas modifié ; pas de changement de schéma SQLite.
+- **Limite.** Les analyses déjà enregistrées gardent l'ancienne règle
+  (documenté dans le README).
+- **Tests** : `tests/test_counting_consistency.py` (4 tests).
+  - Scénario P2 exact, au niveau unitaire et sur toute la chaîne :
+    `AnalysisSession` → état du tableau de bord → `analyses` → `vehicles` →
+    `vehicules.csv` → `statistiques.csv`.
+  - Sens figé malgré un changement après le franchissement ; véhicule non
+    compté inchangé.
+  - Sur la copie de `f03f4a9`, 3 de ces tests **échouent**. Le 4ᵉ, qui vérifie
+    le comportement inchangé, passe.
+
+### 7.2 m1 : affichage cohérent des km/h non vérifiés
+
+- **Règle unique** : `speed_display_mode(cfg)` dans `src/main.py` renvoie
+  `masked`, `unverified` ou `verified`.
+  - `speed_display_allowed` est conservée et repose maintenant sur cette règle.
+  - Aucun calcul de vitesse n'est modifié.
+- **Mode `unverified`** (`show_unverified_kmh: true` sans calibration vérifiée) :
+  chaque km/h affiché porte « * ».
+  - vidéo annotée : déjà le cas ;
+  - capture : « 16* km/h » et la ligne « *vitesse estimee NON validee » ;
+  - console : `console_speed_text`, « 15.9* (estimation non validée) » ;
+  - interface : alertes, véhicules et historique via `fmt_speed` et
+    `fmt_speed_mode`, mode d'une analyse enregistrée via `analysis_speed_mode` ;
+  - onglet Statistiques : « ESTIMATIONS NON VALIDÉES », valeurs suivies de « * » ;
+  - note de l'onglet Véhicules.
+- **Comportement par défaut (masquage) et mode `verified`** : inchangés.
+- **Tests.**
+  - `test_speed_display_and_directions.py` : 14 tests (modes, console, capture
+    d'un feu rouge, vidéo annotée, état de session).
+  - `test_interface.py` : 2 tests (fenêtre réelle en modes `unverified` et
+    `verified`).
+  - Sur `f03f4a9`, le cas `unverified` **échoue** et le cas `verified` passe.
+
+### 7.3 m5 : validation des zones de congestion
+
+- **`CongestionZone.validate`.** Dans `src/congestion.py`, seule la classe
+  `CongestionZone` (ajout du membre 4) change ; `CongestionEstimator` et
+  `CongestionMonitor` sont inchangés.
+- **Refus, avec un message qui nomme le point ou le côté en cause :**
+  - coordonnées booléennes ;
+  - points consécutifs identiques ;
+  - points tous alignés ;
+  - côtés non consécutifs qui se croisent ou se touchent (nœud papillon,
+    contact en un sommet) ;
+  - contour qui revient sur lui-même (pointe aplatie) ;
+  - aire nulle.
+- **Conservé :**
+  - polygones concaves ;
+  - sommets alignés sans retour en arrière ;
+  - règle « point sur le bord = dans la zone ».
+- **`config.py`.**
+  - `_point` refuse désormais `true` et `false` pour **toutes** les coordonnées :
+    zone, ligne d'arrêt, calibration. Aucune configuration existante n'est
+    concernée.
+  - La zone est validée par la même règle que la classe.
+- **Tests** : `test_congestion_zone.py` (15 tests) et `test_config.py`
+  (2 tests). Sur `f03f4a9`, 9 de ces tests échouent.
+
+### 7.4 m7 : documentation
+
+- **README.**
+  - Nouvelle section « Documents du projet », qui indique quel document décrit
+    quel commit.
+  - Tableau des fonctionnalités : la colonne d'état renvoie aux limites
+    actuelles, et non plus à `RAPPORT_FINAL.md`.
+  - Nombre de tests (171, ou 170 + 1 ignoré), les 3 modes d'affichage, la règle
+    de catégorie et de sens au franchissement, la validation des zones.
+  - Section 11 : la liste explicite de ce qui n'est **pas** validé sur des
+    données réelles, plus le suivi et les changements d'ID, `allowed_directions`
+    et les alertes de vitesse.
+- **`RAPPORT_FINAL.md` et `AUDIT_FINAL.md`** : **bandeau seulement**, qui indique
+  le commit décrit et, pour l'audit, ce qui a été corrigé depuis. Le contenu
+  historique n'est pas modifié.
+
+### 7.5 Test instable corrigé (préexistant)
+
+- **Test** : `test_controleur_lancement_et_arret`, présent depuis `37d0bec`. Il a
+  échoué 2 fois sur 6 passages complets.
+- **Cause** : il arrêtait la session factice dès la première image reçue, alors
+  que l'événement attendu n'est émis qu'à l'image 2. C'est une course entre
+  l'arrêt et l'émission, propre au test.
+- **Correction** : attendre que l'image 3 soit publiée avant d'arrêter. Aucune
+  assertion n'est modifiée. Ni `AnalysisController` ni la session factice n'ont
+  changé.
+- **Vérification** : 60 réussites sur 60 sous charge CPU.
+
+### 7.6 Résultats
+
+| Vérification | Résultat |
+|---|---|
+| Suite complète, `-W error` (avertissements traités comme des erreurs), 3 passages | **171 réussis, 0 échec, 0 ignoré** |
+| Copie sans la vidéo, `-W error` | **170 réussis, 1 ignoré** (`test_tracking_reel_ids_et_comptage`, vidéo absente) |
+| Copie avec la vidéo, `-W error` | 171 réussis |
+| Vidéo de démo, vrai modèle sur GPU, `config.demo.json` | 377 images ; total 4, `car` 4, 2 vers le bas et 2 vers le haut ; identique dans le résumé, `analyses`, `vehicles`, `vehicules.csv` et `statistiques.csv` ; 3 alertes inchangées (vitesse id 7 à 16,80 s, feu rouge **simulé** id 17 à 26,40 s, vitesse id 17 à 26,56 s) ; km/h masqués |
+| Vidéo de démo avec `show_unverified_kmh: true` | console « 12.5* (estimation non validée) » ; capture « 16* km/h » avec mention ; vidéo « 16km/h* » avec bandeau « *vitesse non validee » (contrôle visuel) |
+
+La vidéo de démonstration ne contient pas le cas P2 (aucun véhicule ne tremble
+après la ligne) : la cohérence obtenue sur cette vidéo ne prouve pas la
+correction I1, qui n'est démontrée que par le test synthétique.
+
+### 7.7 En attente de décision (non implémenté)
+
+**I2 : excès de vitesse sans calibration vérifiée** (décision du membre 3).
+
+| Option | Avantages | Risques | Interface / base / CSV |
+|---|---|---|---|
+| 1. Désactiver si non vérifiée | aucune fausse alerte due à la calibration ; conforme à l'esprit du §7.1 | plus aucune alerte de vitesse dans la démo ni dans aucune scène tant qu'aucune calibration n'est vérifiée ; absence silencieuse si elle n'est pas annoncée | message « alertes de vitesse désactivées (calibration non vérifiée) » ; aucun événement `speeding` ; rien dans les CSV |
+| 2. Conserver avec un statut non vérifié (**actuel**) | démonstration complète ; aucune perte ; statut déjà présent dans les CSV (`calibration_status`), l'interface, les captures et la console | les graphiques « événements par type » mélangent alertes fiables et non fiables entre analyses ; risque qu'on ignore l'avertissement | rien à changer, sauf ajouter « (non vérifiés) » aux graphiques et filtres |
+| 3. Type distinct `speeding_unverified` | séparation impossible à manquer dans les filtres, graphiques et exports ; l'historique reste juste si la calibration est vérifiée plus tard | changement le plus invasif (libellés, filtres, graphiques, index unique par type, tests, consommateurs des CSV) ; change la sémantique d'un type d'événement | nouveau `event_type` dans la base et les CSV, nouvelle catégorie dans l'interface |
+
+**Recommandation** : garder l'option 2 pour le prototype et ajouter un réglage
+explicite de l'option 1 (par exemple `speed.alerts_when_unverified`), dont le
+membre 3 choisit la valeur par défaut. Le filtrage se ferait dans `src/main.py`
+(création du `SpeedLimitChecker`) : `SpeedLimitChecker` ne change pas et le
+contrat avec le membre 3 non plus. L'option 3 n'est utile que si les
+historiques de plusieurs calibrations doivent être comparés dans les mêmes
+graphiques.
+
+**m2 : sens utilisé par `allowed_directions`** (décision du membre 2 pour le contrat).
+
+- **Constat.** La règle compare `v["direction"]`, c'est-à-dire le sens du
+  **centre** fourni par le tracker. Le franchissement, lui, est détecté sur le
+  **point au sol**. La sonde P1 a montré un vrai franchissement vers le bas
+  écarté (centre qui monte, point au sol qui descend).
+- **Solution possible**, entièrement dans `src/violations.py` (membre 4),
+  `RedLightViolationDetector.update` :
+  - au franchissement, calculer le sens à partir du déplacement du point au sol,
+    `point[1] - prev[1]` : `down` s'il est positif, `up` s'il est négatif ;
+  - s'il est nul (ligne verticale, mouvement horizontal), revenir à
+    `v["direction"]` ;
+  - enregistrer les deux sens dans `details` (`direction_ground`,
+    `direction_tracker`) pour la traçabilité.
+- **Ce que cela ne change pas** : `tracking_count.py`, le format des véhicules
+  et les compteurs du membre 2.
+- **À ajouter éventuellement** : dans `config.py`, refuser les contradictions
+  évidentes, par exemple `crossing_direction: down` avec
+  `allowed_directions: ["up"]`.
+- **Tests nécessaires :**
+  - P1 : boîte qui grandit, alerte attendue avec `["down"]` ;
+  - P1 inversé, avec `["up"]` : aucune alerte ;
+  - tremblement sur la ligne : pas de double alerte ;
+  - ligne verticale : retour au sens du tracker ;
+  - intégration `AnalysisSession` avec un faux détecteur à boîte croissante ;
+  - non-régression des 18 tests de `test_violations.py`.
+
+### 7.8 Risques restants
+
+- Validation réelle absente : feu HSV, règle du feu rouge sur un vrai feu,
+  km/h, congestion (README, section 11).
+- `calibration_status: verified` reste **déclaratif**. Il n'est lié ni à la
+  vidéo ni à la résolution, et rien ne vérifie que les points de calibration
+  sont dans l'image.
+- Écart de 0,1 km/h au plus entre le pipeline du membre 3 (point au sol en
+  entiers) et l'intégration (en flottants), mesuré sur la vraie vidéo. Le test
+  de compatibilité ne le voit pas, car ses boîtes synthétiques sont entières.
+  Le choix revient au membre 3.
+- La condition « vitesse lente » de la congestion utilise des vitesses non
+  validées (choix à faire avec les membres 2 et 3).
+- Analyses enregistrées avant I1 : ancienne règle de catégorie et de sens.
+
+---
+
+## 8. Implémentation de I2 et m2 (23/12/2026, non commité)
+
+Base : `f03f4a9` + les corrections de la section 7, toujours non commitées.
+Aucun commit ni push. La section 7.7 (analyse avant décision) reste telle
+quelle ; cette section décrit ce qui a été réellement fait.
+
+### 8.1 I2 : alertes de vitesse quand la calibration n'est pas vérifiée
+
+La solution retenue combine les options 1 et 3 du tableau 7.7 : un type
+distinct par défaut, et une désactivation possible.
+
+- **Nouveau paramètre `speed.unverified_alerts`** (`config.py`, validé) :
+  - `"indicative"` (**défaut**) : les alertes du `SpeedLimitChecker` deviennent
+    des événements `speeding_indicative`, « Vitesse indicative (calibration non
+    validée) » ;
+  - `"off"` : pas de `SpeedLimitChecker`, donc aucune alerte de vitesse.
+    `SpeedEstimator` reste actif : les estimations restent dans `tracks.csv`,
+    la table `vehicles` et les exports.
+  - Toute autre valeur est refusée (`ConfigError`).
+- **Calibration `verified`** : comportement inchangé, événements `speeding`.
+- **Règle de prudence** : avec une calibration non vérifiée, aucun événement
+  `speeding` n'est **jamais** produit, quel que soit `show_unverified_kmh`.
+- **Membre 3 non modifié** : `SpeedEstimator` et `SpeedLimitChecker` sont
+  intacts. Seuls changent la création du checker (`src/main.py`,
+  `speed_alert_mode`) et le type passé à `SpeedViolationRecorder` (membre 4).
+- **Traçabilité** : `details_json` contient `calibration_status` et
+  `alert_basis` (`calibration_verifiee` ou `estimation_non_validee`).
+- **Distinction visible partout** :
+  - interface : type « Vitesse indicative » dans les alertes, l'historique et
+    le filtre ; avertissement propre à chaque mode ;
+  - vidéo : boîte orange (rouge = alerte) ;
+  - capture : cadre orange et mention « VITESSE INDICATIVE … PAS une infraction » ;
+  - console : texte équivalent ;
+  - CSV : `event_type` et `calibration_status`.
+- **Compatibilité** :
+  - `SpeedViolationRecorder()` sans argument produit toujours `speeding` ;
+  - la constante `SPEEDING` est inchangée ;
+  - l'index unique `(analysis_id, event_type, track_id)` reste valable, car une
+    analyse n'utilise qu'un seul type de vitesse ;
+  - aucun changement de schéma SQLite.
+- **À confirmer par le membre 3** : la valeur par défaut `"indicative"`
+  (recommandation 7.7 : la valeur par défaut lui revient).
+
+### 8.2 m2 : sens du franchissement de la ligne d'arrêt
+
+- Nouvelle fonction `crossing_direction(p_prev, p_cur, tracker_direction)`
+  dans `src/violations.py` :
+  - le sens est celui du **déplacement du point au sol** entre la dernière
+    position avant la ligne et la position au franchissement : `down` si y
+    augmente, `up` s'il diminue, quand |dy| ≥ |dx| ;
+  - sinon (déplacement surtout horizontal, ligne verticale), **repli** sur le
+    sens du suivi.
+- `RedLightViolationDetector.update` filtre `allowed_directions` sur ce sens. Un
+  sens indéterminé avec un filtre actif donne **aucune** alerte (prudence).
+- `details` contient `direction`, `direction_source`, `direction_ground` et
+  `direction_tracker`.
+- **Configuration contradictoire refusée** : une ligne d'arrêt plutôt
+  horizontale, avec `crossing_direction` `up`/`down` exclu de
+  `allowed_directions`, ne pourrait jamais produire d'alerte. Elle est rejetée
+  avec un message « Configuration contradictoire ». Les lignes verticales et
+  `after_point` ne sont pas concernées.
+- **Inchangé** : `tracking_count.py`, le format des véhicules et les compteurs du
+  membre 2. Sans `allowed_directions` (défaut `null`), la règle se comporte
+  comme avant.
+
+### 8.3 Tests existants modifiés (volontairement, avec la même exigence)
+
+| Test | Avant | Après | Raison |
+|---|---|---|---|
+| `test_main_integration.py::test_chaine_complete_evenements_historique_exports` | `("speeding", 2)` | `("speeding_indicative", 2)` | scène synthétique en calibration `unverified` (I2) |
+| `test_interface.py::test_interface_lancer_consulter_historique_statistiques` | « Excès de vitesse » | « Vitesse indicative » | idem |
+| `test_interface.py::test_km_h_masques_si_calibration_non_validee` | note « NON validées », type « Excès de vitesse » | note « PAS des excès de vitesse », type « Vitesse indicative » | idem |
+| `test_speed_display_and_directions.py::test_calibration_non_validee_km_h_masques_mais_calculs_conserves` | recherche `speeding` | recherche `speeding_indicative` | idem |
+| `test_speed_display_and_directions.py::test_allowed_directions_depuis_la_configuration[up]` | 0 alerte | `ConfigError` « contradictoire » | config désormais refusée (m2) |
+| `test_violations.py::test_filtre_de_direction` | `direction=None` → 0 alerte | `direction=None` → 1 alerte (le point au sol descend) ; ajouts : filtre opposé → 0, sens indéterminé → 0 | m2 |
+
+Aucun test supprimé, aucun `skip` ni `xfail` ajouté. Les seuls `skip` ajoutés
+sont la garde « pas d'affichage » déjà utilisée par les tests Tk existants.
+
+**Nouveau fichier** `tests/test_speed_alerts_and_direction.py`, 30 tests sur
+données synthétiques :
+- politique I2 ;
+- valeur par défaut et validation ;
+- chaîne complète vérifiée / indicative / off (SQLite, `details_json`,
+  `tracks.csv`, export CSV) ;
+- console, capture (couleur du cadre), interface (libellés, avertissements,
+  historique) ;
+- m2 : boîte qui grandit avec `["down"]` et `["up"]`, tremblement sur la ligne,
+  boîte presque immobile, ligne verticale et repli, intégration
+  `AnalysisSession`, configuration contradictoire.
+
+**Contre-épreuve**, sur copie de travail, sans toucher au projet :
+- m2 annulé : 7 tests échouent ;
+- I2 annulé : 5 tests échouent.
+
+### 8.4 Test en échec dans les copies de vérification : cause et correction
+
+- **Symptôme** : 201 réussis dans le projet, mais 1 échec dans les copies de
+  vérification (avec et sans vidéo) :
+  `test_detection_model.py::test_detection_sur_images_reelles_du_jeu_de_test`,
+  `assert len(TEST_IMAGES) >= 20` → `assert 0 >= 20`.
+- **Cause** : les copies avaient été créées avec `models/best.pt` mais **sans**
+  `dataset/test/images`. Le test n'est ignoré que si le modèle est absent ; il a
+  donc échoué sur une copie incomplète. Ce n'est **ni une régression**, ni un
+  problème du code I2/m2 : c'est un défaut de la procédure de vérification.
+- **Correction** : les 55 images de `dataset/test` ont été copiées dans les
+  copies de vérification (données lues, non modifiées). Le test est inchangé,
+  sans `skip` ajouté. Le README (section 9) signale cette dépendance.
+
+### 8.5 Résultats
+
+- **Projet**, `pytest -q -W error`, 3 exécutions : **201 réussis**.
+- **Copie avec vidéo et modèle**, 2 exécutions : **201 réussis**.
+- **Copie sans vidéo**, 2 exécutions : **200 réussis, 1 ignoré**
+  (`test_tracking_reel_ids_et_comptage`, vidéo absente).
+- **Exécution réelle** : vrai `best.pt`, GPU, vidéo de démo, `config.demo.json`,
+  sur une copie de travail.
+  - Configurations testées :
+    - par défaut ;
+    - `unverified_alerts: "off"` ;
+    - `allowed_directions: ["down"]`.
+  - Dans les 3 cas :
+    - 377 images, **4 voitures, 2 vers le bas / 2 vers le haut**, comme avant ;
+    - feu rouge **simulé** (mode `schedule`) : ID 17 à 26,40 s, sens `down`
+      (point au sol, comme le suivi).
+  - Défaut et `["down"]` : `speeding_indicative` pour l'ID 7 (16,80 s) et
+    l'ID 17 (26,56 s) ; aucun `speeding`.
+  - `off` : aucun événement de vitesse ; estimations présentes pour 5 véhicules
+    sur 6 et dans 117 lignes sur 155 de `tracks.csv`.
+  - Base, captures (cadre orange, mention), vidéo annotée (ID 7 en orange) et
+    export CSV des événements sont cohérents.
+- **Interface Tk réelle** (vrai modèle), modes `indicative` et `off` :
+  - 4 véhicules comptés ;
+  - alertes « Vitesse indicative » / « Feu rouge » ;
+  - avertissement adapté ;
+  - historique avec les libellés distincts ;
+  - filtre proposant « Vitesse indicative (calibration non validée) ».
+- **Intégrité** :
+  - `git diff --check` sans erreur ;
+  - modules des membres 1 à 3 identiques à `37d0bec` (`detection.py`,
+    `tracking_count.py`, `speed.py`, `speed_estimation.py`, `pipeline.py`,
+    `video_loader.py`) ;
+  - dans `src/congestion.py`, seule `CongestionZone` (ajoutée par le membre 4)
+    a changé (section 7.3) ;
+  - pas de `.env`.
+
+### 8.6 Limites restantes
+
+- **Feu rouge** : jamais validé sur un vrai feu. La vidéo de démo n'en contient
+  pas ; le feu est simulé. Le sens m2 n'a été observé sur une vraie vidéo que
+  dans le cas où point au sol et suivi concordent. Le cas de la boîte qui
+  grandit n'est vérifié que sur des données synthétiques.
+- **Repli sur le suivi** : utilisé quand |dy| < |dx|. Pour une ligne d'arrêt
+  très oblique, « up »/« down » restent une approximation.
+- **Vitesses** : toujours non validées en km/h. Sur la démo, l'ID 7 donne
+  probablement une fausse indication (12,5 km/h pour une médiane de 9,8). Elle
+  est désormais marquée « indicative » et non « excès ».
+- **Statut déclaratif** : `calibration_status: verified` reste déclaratif
+  (section 7.8). Une calibration déclarée vérifiée à tort produirait des
+  événements `speeding`.
+- **Analyses enregistrées avant I2** : leurs alertes non vérifiées restent de
+  type `speeding` dans la base (pas de migration).
+- **Copies de vérification** : `test_detection_model.py` suppose que modèle et
+  images de test sont présents ensemble (section 8.4).
+
+---
+
+## 9. Assistant documentaire (RAG) et explicabilité (23/12/2026, non commité)
+
+Base : `f03f4a9`, plus les sections 7 et 8, toujours non commitées. Aucun
+commit ni push. Les modules des membres 1, 2 et 3 ne sont pas modifiés.
+
+### 9.1 Analyse préalable
+
+- **Points d'intégration** :
+  - l'historique SQLite (`events.details_json`, `analyses.config_json`) et
+    `tracks.csv` contiennent déjà toutes les données nécessaires (classe,
+    confiance, boîte, ID, sens, vitesse, origine du feu, direction et sa
+    source, statut de calibration) ;
+  - aucun changement de schéma ni du pipeline (`src/main.py` inchangé dans
+    cette phase).
+- **Dépendances** :
+  - présentes : numpy, Pillow, torch, requests ;
+  - aucune bibliothèque PDF, ni scipy, ni scikit-learn, ni
+    sentence-transformers.
+  - Seul `pypdf` 6.21.4 (pur Python) a été installé, dans `.venv`
+    uniquement, et épinglé dans `requirements.txt`.
+- **Sources documentaires** : aucun PDF dans le dossier du projet. Le cahier
+  des charges, transmis dans la conversation, n'est pas dans le dépôt. Aucun
+  texte réglementaire n'a été fourni : la catégorie « réglementaire » est
+  **vide**, et aucune règle n'a été inventée.
+- **LLM local** : un Ollama est installé sur la machine, avec les modèles déjà
+  présents `bge-m3` (1,16 Go) et `qwen2.5:1.5b` (0,99 Go). Il sert de backend
+  **optionnel**. Rien n'a été téléchargé. Par défaut, aucun modèle n'est
+  nécessaire.
+
+### 9.2 RAG (`src/rag.py`, `src/assistant.py`, `docs/RAG.md`)
+
+- Manifeste `docs/rag/sources.json` en 3 catégories :
+  - `technique` : `README.md`, `docs/RAG.md`, `docs/EXPLICABILITE.md` ;
+  - `reglementaire` et `pedagogique` : dossiers vides avec une note `_A_LIRE.txt`.
+- Les rapports datés sont exclus de l'index : affirmations périmées, par
+  exemple « I2 non implémenté » en 7.7.
+- **Chaîne** :
+  - extraction PDF page par page (sections repérées par heuristique) ;
+  - Markdown par section ;
+  - découpage aux frontières de paragraphe, phrase ou mot, avec recouvrement ;
+  - métadonnées : fichier, page, section, catégorie ;
+  - embeddings TF-IDF (numpy) ou Ollama ;
+  - base vectorielle locale (`results/rag_index/`) et recherche cosinus.
+- **Réponse** :
+  - recherche documentaire par défaut (passages cités, aucune réponse
+    rédigée) ;
+  - ou LLM local, dont la réponse est refusée si elle est vide, sans citation
+    ou cite un passage inexistant.
+- **Garde-fous** :
+  - « pas d'information suffisante » sans aucune source ;
+  - avertissement en l'absence de document réglementaire pour une question
+    juridique ;
+  - rappel « alerte potentielle ≠ infraction constatée ».
+- **Questions sur un événement** : les faits viennent de SQLite et de
+  `tracks.csv` (module d'explicabilité), les règles des documents. Pour un
+  véhicule sans alerte ou inconnu, aucune règle n'est recherchée.
+- **Vérification réelle du mode Ollama** (serveur lancé puis arrêté pour le
+  test) :
+  - `bge-m3` : questions pertinentes 0,53 à 0,62, hors sujet 0,29 à 0,30,
+    d'où le seuil par défaut de 0,45 ;
+  - `qwen2.5:1.5b` : sans consigne de format en fin de prompt, il ne citait pas
+    ses sources. Une de ses réponses confondait `unverified_alerts` et
+    `show_unverified_kmh` ; elle a été refusée par le contrôle des citations.
+    Avec la consigne, il cite `[1]`. Une réponse réduite à « [1] » a conduit à
+    ajouter le contrôle de réponse vide.
+
+### 9.3 Explicabilité (`src/explainability.py`, `docs/EXPLICABILITE.md`)
+
+- **Nature de chaque information** : observé (YOLO, suivi, feu HSV), calculé,
+  paramètre (configuration) ou supposé (calibration non validée, feu simulé ou
+  manuel). Une donnée absente est affichée « non enregistré ».
+- **Détections et suivis** : classe, confiance, boîte, ID, point au sol, sens,
+  déplacement, comptage, vitesse (même règle d'affichage des km/h que le reste
+  de l'application). La confiance est explicitement présentée comme **non
+  explicative**.
+- **Alertes** :
+  - vitesse indicative ou potentielle : valeurs, seuil limite + marge,
+    mesures consécutives, calibration, conclusion « INDICATIVE, pas une
+    infraction confirmée » ;
+  - feu rouge : état et origine du feu, durée du rouge, direction et sa source,
+    position du point au sol avant et après la ligne (même point de référence
+    que le détecteur), paramètres, feu simulé signalé ;
+  - congestion.
+- **Visualisation** : image brute de la vidéo avec boîtes, IDs, confiance,
+  trajectoire du point au sol, ligne d'arrêt et ligne de comptage.
+- **Carte d'occlusion** : baisse de confiance d'une détection précise quand
+  une case de la boîte est masquée (6 × 6, 37 passages du vrai modèle).
+- **EigenCAM étudié puis écarté**, mesuré sur `best.pt` : P3/P4 dominés par
+  l'activation globale (84 % et 54 % de variance), P5 trop grossier, carte
+  indépendante de la détection. Grad-CAM n'a pas été retenu (gradient à
+  travers la NMS).
+
+### 9.4 Interface
+
+- Nouveaux onglets « Assistant RAG » et « Explicabilité »
+  (`src/interface_xai.py`), plus un bouton « Expliquer cet événement » dans
+  l'Historique.
+- Traitements longs (index, question, carte d'occlusion) dans un thread, avec
+  une connexion SQLite propre à ce thread ; message explicite si l'assistant
+  est occupé.
+- Modifications de `src/interface.py` :
+  - création des deux onglets ;
+  - le bouton de l'Historique ;
+  - `_open_path` (logique d'ouverture de fichier extraite de
+    `open_output_dir`) ;
+  - mise à jour des listes d'analyses ;
+  - annulation des tâches à la fermeture ;
+  - référence d'image conservée par zone d'affichage.
+- Les fonctionnalités existantes sont inchangées : les 10 tests d'interface
+  existants passent.
+
+### 9.5 Fichiers
+
+- **Nouveaux** :
+  - code : `src/rag.py`, `src/explainability.py`, `src/assistant.py`,
+    `src/interface_xai.py` ;
+  - documentation : `docs/RAG.md`, `docs/EXPLICABILITE.md`,
+    `docs/rag/sources.json` et les trois `docs/rag/*/_A_LIRE.txt` ;
+  - tests : `tests/pdf_factory.py`, `tests/test_rag.py`,
+    `tests/test_explainability.py`, `tests/test_assistant.py`,
+    `tests/test_interface_xai.py`.
+- **Modifiés** : `config.py` (section `rag` et sa validation),
+  `src/interface.py`, `requirements.txt` (`pypdf==6.21.4`), `README.md`, ce
+  rapport.
+- Aucun test existant n'a été modifié dans cette phase.
+
+### 9.6 Résultats
+
+- **Projet** (`pytest -q -W error`) : **265 réussis**, dont 64 nouveaux (32 RAG,
+  16 explicabilité, 12 assistant, 4 interface).
+- **Copie avec vidéo et modèle** : 265 réussis. **Copie sans vidéo** :
+  264 réussis, 1 ignoré (`test_tracking_reel_ids_et_comptage`).
+- **Exécution réelle**, vrai `best.pt` sur GPU, vidéo de démo, sur une copie :
+  - analyse inchangée : 4 voitures, 2 / 2, mêmes 3 alertes ;
+  - dans l'interface : index construit (76 passages, technique uniquement) ;
+  - la question « Pourquoi le véhicule ID 7 a-t-il reçu une alerte ? » donne
+    les faits réels (image 210, confiance 0,891, limite 10 + 2 km/h,
+    calibration non validée, conclusion indicative) ;
+  - l'explication du feu rouge de l'ID 17 donne la position avant et après la
+    ligne (images 329 et 330) et signale le feu **simulé** ;
+  - carte d'occlusion réelle de l'ID 7 : base 0,891, baisse maximale 0,806.
+- La détection de feu rouge n'est **pas** validée sur un vrai feu : la vidéo
+  n'en contient pas, le feu est simulé.
+
+### 9.7 Limites restantes
+
+- **Embeddings TF-IDF** : recherche lexicale, les synonymes ne sont pas
+  rapprochés. Le mode `bge-m3` est plus robuste, mais demande Ollama.
+- **Corpus** : aucun document réglementaire ni pédagogique livré.
+  L'assistant ne peut rien dire du droit tant que l'équipe n'en fournit pas.
+- **Mode LLM** : optionnel et vérifié sur peu de questions. Le contrôle porte
+  sur les citations, pas sur la fidélité de chaque phrase ; les réponses
+  restent marquées « à vérifier ».
+- **PDF** : texte uniquement (pas d'OCR) ; les sections sont repérées par
+  heuristique.
+- **Carte d'occlusion** : expérimentale. Une baisse peut venir d'un
+  changement de forme de la boîte, et la carte n'explique pas le raisonnement
+  interne du réseau.
+- **Explications** : elles reprennent les données enregistrées et n'en
+  valident pas l'exactitude. Les événements antérieurs à m2 n'ont pas de
+  source de direction (« non enregistré »).
+
+## 10. Excès de vitesse et circulation à contresens (23/12/2026, non commité)
+
+Aucun commit, aucun push, aucun changement de branche. Les fichiers des membres
+1 à 3 (`detection.py`, `tracking_count.py`, `speed.py`, `speed_estimation.py`,
+`pipeline.py`, `video_loader.py`, `main.py` racine) sont identiques à `37d0bec`.
+Aucun test existant n'a été supprimé ni affaibli.
+
+### 10.1 Analyse préalable
+
+- `SpeedEstimator` (membre 3) : vitesse = distance au sol (homographie) sur une
+  fenêtre de 1 s ; `None` hors de la zone calibrée ou avant 0,5 s d'historique.
+- `SpeedLimitChecker` : alerte après `min_consecutive` mesures consécutives
+  au-dessus de limite + marge ; une valeur `None` remet à zéro ; une alerte par ID.
+  Une suite de mesures aberrantes consécutives pouvait donc déclencher l'alerte
+  (exemple vérifié : avec `min_consecutive = 1`, un seul pic suffit).
+- `VehicleTrackerCounter` (membre 2) : `up`/`down` = signe du déplacement
+  vertical **instantané du centre** de la boîte. Ce sens ne dit rien du sens
+  autorisé d'une voie : il n'est pas utilisé par la nouvelle règle.
+
+### 10.2 Vitesse : stabilisation temporelle (membre 4)
+
+- `SpeedSmoother` (`src/violations.py`) : médiane glissante des
+  `speed.smoothing_window` (défaut 5) dernières estimations brutes de chaque ID ;
+  médiane produite à partir de `window // 2 + 1` valeurs ; `None` vide
+  l'historique. Branché dans `AnalysisSession.run` entre `SpeedEstimator` et
+  `SpeedLimitChecker`, **sans modifier** ces deux classes.
+- `tracks.csv` garde la valeur brute (`speed_kmh`) et ajoute
+  `speed_smoothed_kmh` (dernière colonne). La vidéo affiche la valeur
+  stabilisée. Les statistiques par véhicule restent calculées sur les valeurs brutes.
+- `SpeedViolationRecorder` ajoute aux `details` : `smoothing_window`,
+  `speed_basis`, `raw_speeds_window_kmh` et `raw_speed_kmh`.
+- La politique I2 est inchangée : `speeding` seulement avec une calibration
+  `verified` ; `speeding_indicative` sinon (ou aucune alerte si
+  `unverified_alerts = "off"`) ; aucune vitesse sans calibration.
+- Validation : `speed.smoothing_window` doit être un entier ≥ 1 (booléens refusés).
+
+### 10.3 Contresens (`WrongWayDetector`, membre 4)
+
+- Nouvelle section `wrong_way` (défaut `null` = désactivée) : voies
+  (`name`, `zone` en pixels, `allowed_direction` nommé ou vecteur) et paramètres
+  `min_displacement_px` (20), `window` (5), `min_observations` (5),
+  `max_angle_deg` (45), `max_gap_frames` (5) ; validation complète dans `config.py`.
+  Les zones utilisent la même règle de polygone que `congestion.zone`, et une
+  zone qui dépasse l'image est refusée au démarrage.
+- La règle porte sur le point au sol, par ID et par voie :
+  - déplacement mesuré sur `window` observations ;
+  - en dessous de `min_displacement_px`, aucune conclusion ;
+  - angle d'au plus `max_angle_deg` avec le sens interdit ;
+  - `min_observations` observations consécutives ;
+  - remise à zéro sur changement de voie, mouvement latéral ou dans le bon
+    sens, ou absence de plus de `max_gap_frames` images ;
+  - un événement par ID.
+- Événement `wrong_way` (« Contresens (potentiel) », à vérifier), avec dans les
+  `details` :
+  - la voie, le sens observé et le sens autorisé (nom et vecteur) ;
+  - le déplacement et l'angle ;
+  - les observations, la première image à contresens et les paramètres ;
+  - le sens du suivi, à titre d'information.
+  Capture `wrong_way_<id>_<image>.jpg` : flèche rouge du déplacement, flèche
+  cyan du sens autorisé, texte des deux sens.
+- `tracking_count.py` n'a pas été modifié.
+
+### 10.4 Interface, statistiques, explicabilité
+
+- **Vidéo annotée :**
+  - contresens : boîte rouge épaisse, étiquette « CONTRESENS » et bandeau rouge
+    « VEHICULE A CONTRESENS » ;
+  - excès vérifié : boîte magenta, étiquette « EXCES » et bandeau magenta ;
+  - vitesse indicative : boîte orange, étiquette « indicatif », sans bandeau ;
+  - les voies et le sens autorisé sont dessinés ;
+  - les étiquettes ne sont plus masquées par les bandeaux.
+- **Tableau de bord :**
+  - bandeaux rouge (contresens) et magenta (excès) au-dessus de la vidéo ;
+  - colonne « Détail » : vitesse et seuil, ou sens observé et autorisé ;
+  - lignes colorées par type.
+  - Historique : colonne « Détail », type « Contresens (potentiel) » filtrable,
+    captures consultables.
+- **Statistiques :**
+  - rubriques séparées dans l'onglet et dans l'export (`dimension = alertes`) :
+    excès vérifiés, vitesses indicatives, contresens, feux rouges, congestions ;
+  - l'export CSV des événements ajoute `details_json` (avant
+    `calibration_status`, qui reste la dernière colonne).
+- **Explicabilité :**
+  - `explain_wrong_way_event` : faits observés et calculés, contrôle du
+    déplacement à partir de `tracks.csv`, paramètres, hypothèse (« sens autorisé
+    saisi par l'opérateur »), règle, conclusion « potentiel » et limites ;
+  - l'image explicative montre les voies et les flèches ;
+  - l'explication de vitesse indique la fenêtre de lissage et les estimations
+    brutes (masquées si la calibration n'est pas validée) ;
+  - assistant : requête de règle `wrong_way`.
+- **RAG :** l'index est reconstruit avec les nouveaux passages du README et de
+  `docs/EXPLICABILITE.md`. Aucune règle réglementaire n'a été ajoutée ni
+  inventée : le corpus reste technique.
+
+### 10.5 Fichiers
+
+- Modifiés : `config.py`, `src/violations.py`, `src/main.py`,
+  `src/interface.py`, `src/statistics.py`, `src/explainability.py`,
+  `src/assistant.py`, `README.md`, `docs/EXPLICABILITE.md`, ce rapport.
+- Ajouté : `tests/test_wrong_way_and_speeding.py` (55 tests).
+
+### 10.6 Résultats (exécutés)
+
+- **Tests (`pytest -q -W error`) :**
+  - projet : **320 réussis** ;
+  - copie neuve avec vidéo : 320 réussis ;
+  - copie sans vidéo : 319 réussis, 1 ignoré (`test_tracking_reel_ids_et_comptage`).
+- **Tests unitaires et synthétiques :**
+  - un pic isolé déclenche une alerte sans lissage, aucune avec (avec le vrai
+    `SpeedLimitChecker`) ;
+  - un dépassement durable est détecté 2 mesures plus tard ;
+  - contresens : cas listés dans le README (section 9).
+- **Vidéo de démo (vrai `best.pt`, GPU, sorties dans un dossier temporaire) :**
+  - sans voies configurées : 4 voitures, 2 / 2 ; mêmes alertes qu'avant, mais
+    décalées de 2 mesures par le lissage :
+    - vitesse indicative ID 7 à 16,96 s ;
+    - feu rouge ID 17 à 26,40 s (feu **simulé**) ;
+    - vitesse indicative ID 17 à 26,72 s.
+  - L'ID 7 reste signalé, avec des estimations brutes 12,7 ; 13,3 ; 12,5 ;
+    11,7 ; 10,7 km/h : ce n'est pas un pic isolé.
+- **Contresens, avec voies définies pour le test** (gauche x < 300 descendante,
+  droite montante) :
+  - ce découpage a été choisi parce que, dans cette vidéo, les véhicules qui
+    descendent restent à x ≈ 126–251 et ceux qui montent à x ≈ 340–428 ;
+  - c'est un parking, **sans règle de circulation réelle**.
+  - Vidéo d'origine : **0 alerte de contresens**.
+  - Même vidéo **inversée dans le temps** (séquence contrôlée, fichier
+    temporaire hors du projet) : **4 alertes**, IDs 1, 2, 6 et 13. Ce sont les
+    4 véhicules comptés, chacun avec la bonne voie et le bon sens observé et
+    autorisé. Les suivis courts, au bord de l'image, ne sont pas signalés.
+  - Interface réelle sur cette séquence : bandeaux, détails, historique,
+    explication et statistiques vérifiés (captures d'écran).
+- **Vitesse avec calibration « verified » :** exécutée seulement pour exercer
+  le chemin `speeding`, en forçant le statut dans une configuration
+  temporaire. La calibration de la démo reste **approximative** : les km/h
+  (8 à 18 km/h environ) ne sont pas validés.
+
+### 10.7 Limites restantes
+
+- **Contresens jamais validé sur une vraie scène de contresens** : aucune vidéo
+  disponible. Les vérifications portent sur des trajectoires synthétiques et
+  sur une vidéo réelle inversée, avec des voies fictives.
+- Le sens autorisé et les zones sont saisis à la main. Le déplacement est en
+  pixels, sans correction de perspective, et le seuil dépend de la résolution.
+- Une marche arrière prolongée ressemble à un contresens.
+- Un changement d'ID remet la confirmation à zéro ; un même véhicule peut être
+  signalé deux fois si son ID change après l'alerte.
+- La médiane glissante n'élimine pas une erreur durable de calibration ou de
+  boîte, et retarde l'alerte de 2 mesures.
+- La précision réelle des km/h reste non mesurée : aucune référence (radar,
+  GPS, chronométrage).
+
+## 11. Stabilisation finale avant présentation (23/12/2026, non commitée)
+
+Aucun commit, aucun push, aucun changement de branche (`feature/violations-ui`),
+aucun reset, rebase ou amend. Les fichiers des membres 1 à 3 sont identiques à
+`37d0bec`. Aucune fonctionnalité ni aucun test supprimé ou affaibli. Pas de
+nouvelle fonctionnalité : seulement des corrections et des supports de
+démonstration.
+
+### 11.1 Vérifications effectuées
+
+- **Git** : 17 fichiers suivis modifiés et 15 fichiers ou dossiers non suivis
+  avant cette section (tous issus des sections 7 à 10). Aucun fichier non suivi
+  volumineux : le plus gros fait 40 Ko (`src/explainability.py`). Vidéos,
+  `results/`, `data/`, `.venv/`, `*.db` et `*.pt` sont ignorés. `models/best.pt`
+  (5,5 Mo) et le dataset étaient déjà suivis avant ce travail ; ils ne sont pas
+  modifiés.
+- **Analyses réelles** (`best.pt`, GPU), lancées deux fois de suite sur la même
+  base, comme après une fermeture et un redémarrage :
+  - résultats identiques : 377 images, 4 voitures comptées (2 vers le bas,
+    2 vers le haut), 3 événements (2 vitesses indicatives, ID 7 et ID 17 ;
+    1 feu rouge simulé, ID 17) ;
+  - base SQLite : `integrity_check` = ok, analyses n° 1 et n° 2 conservées,
+    chaque capture existe.
+- **Contresens, séquence contrôlée** (vidéo inversée, voies de test) :
+  4 alertes `wrong_way` (ID 1 à 3,76 s, ID 2 à 12,00 s, ID 6 à 13,84 s, ID 13 à
+  22,56 s), avec la bonne voie et les bons sens.
+- **Explicabilité** : explication texte et image produites pour un événement
+  réel de chaque type. Le type `speeding` a été obtenu avec un statut
+  `verified` forcé dans une configuration temporaire. Les types couverts :
+  - `wrong_way` ;
+  - `speeding_indicative` ;
+  - `speeding` ;
+  - `red_light`.
+- **Exports CSV** :
+  - événements, véhicules et statistiques exportés pour chaque analyse et
+    relus ;
+  - `alert_counts` sépare correctement excès vérifiés, vitesses indicatives,
+    contresens et feux rouges.
+- **Interface réelle**, session pilotée de bout en bout :
+  - analyse lancée depuis l'interface ;
+  - les 6 onglets ;
+  - captures ;
+  - revue ;
+  - explications des 3 types présents ;
+  - explication d'un suivi ;
+  - statistiques ;
+  - les 3 exports CSV ;
+  - « Ouvrir le dossier de sortie » ;
+  - question au RAG.
+
+  Puis **nouveau processus** (redémarrage) : les 4 analyses et la revue
+  « confirmé » sont retrouvées. `python -m src.main` lancé deux fois : la
+  fenêtre « Surveillance intelligente du trafic routier » s'ouvre et répond ;
+  aucun processus ne reste après la fermeture.
+- **RAG sans Ollama** (TF-IDF, aucun LLM) :
+  - index de 93 passages ;
+  - réponses extractives citées ;
+  - question sur une amende : aucun montant inventé, avertissement « aucun
+    document réglementaire indexé ».
+- **RAG avec Ollama** (serveur local démarré pour l'essai puis arrêté) :
+  - `bge-m3` : passage pertinent en tête pour 10 questions de démonstration
+    sur 10. TF-IDF ne place la bonne section en tête que pour une partie
+    d'entre elles : par exemple, « Comment fonctionne la détection de
+    contresens ? » ramène l'introduction de `docs/RAG.md`.
+  - `qwen2.5:1.5b` (LLM par défaut) : réponses souvent sans citation ou avec
+    des erreurs de lecture, donc **rejetées par la garde** (passages affichés
+    seuls). C'est le comportement prévu.
+  - `qwen3:14b` : réponse correctement citée ; « information insuffisante »
+    pour l'amende ; 50 à 85 s par question.
+  - Le code du RAG n'a pas été modifié. Un essai de racinisation plus large
+    n'apportait qu'un gain marginal : il a été écarté.
+- **Dépendances** :
+  - `pip check` : aucune incompatibilité ;
+  - résolution `--dry-run` sur PyPI des 46 paquets du fichier de verrouillage :
+    réussie ;
+  - torch n'a pas pu être vérifié en ligne (délai réseau dépassé), mais il est
+    installé et fonctionne dans le `.venv`.
+
+### 11.2 Problèmes confirmés et corrigés
+
+1. **Revue qui perdait la sélection** (`src/interface.py`, `set_review`) :
+   - **symptôme** : après « Marquer confirmé », la liste rechargée n'avait plus
+     de sélection ; « Expliquer cet événement » répondait « Sélectionnez
+     d'abord un événement » (constaté en session réelle) ;
+   - **correction** : la sélection est restaurée après le rechargement ;
+   - **test** : `test_revue_conserve_la_selection_pour_expliquer`. Il échoue
+     sans la correction (`assert () == ('1',)`) et réussit avec.
+2. **Exemples CSV périmés** (`docs/exemples_csv/`) :
+   - **symptôme** : `evenements.csv` montrait un `speeding` avec une
+     calibration `unverified`, ce qui contredit la règle I2, et n'avait pas la
+     colonne `details_json` ;
+   - **correction** : les 3 fichiers sont régénérés depuis l'analyse de démo du
+     23/12/2026, avec des chemins de capture relatifs et aucun chemin
+     personnel.
+3. **Captures d'écran périmées** (`docs/captures/`) :
+   - **symptôme** : 4 onglets au lieu de 6, et « Excès de vitesse » affiché avec
+     une calibration non validée ;
+   - **correction** : nouvelles captures prises depuis une copie propre du
+     dépôt (chemins relatifs) : tableau de bord, véhicules, historique,
+     statistiques. S'y ajoutent contresens, explicabilité et RAG (1 Mo au
+     total).
+4. **Dépendances non reproductibles** (`requirements.txt`) :
+   - **symptôme** : 5 paquets sans version (PyYAML, pytest, lap, pillow,
+     matplotlib) ; `requests`, importé par `src/rag.py`, n'était pas déclaré ;
+   - **correction** : versions du `.venv` testé épinglées, `requests==2.34.2`
+     ajouté, et nouveau `requirements-lock.txt` (instantané complet, torch
+     excepté : il s'installe depuis l'index CUDA).
+5. **Message Tcl dans la sortie des tests** (« can't invoke "event" command:
+   application has been destroyed ») :
+   - **cause** : un événement `ttk::ThemeChanged` resté en attente d'une
+     fenêtre détruite, exécuté au test suivant. Ce n'est pas un échec de test ;
+     c'est un artefact des tests, qui créent plusieurs fenêtres dans un même
+     processus ;
+   - **correction** : `update_idletasks()` avant `destroy()` dans la fixture de
+     `tests/test_interface_xai.py`.
+
+### 11.3 Ajouts pour la démonstration
+
+- `docs/GUIDE_DEMO.md` : le déroulé (détection, suivi, vitesse, vitesse
+  indicative, contresens, feu simulé, RAG, explicabilité, historique et
+  export), les résultats attendus mesurés et, pour chaque étape, ce qui est
+  validé et ce qui reste expérimental.
+- `config.demo_contresens.json` : `config.demo.json` plus deux voies **de test**
+  (le parking n'a aucun sens réglementaire).
+- `tools/inverser_video.py` : crée la séquence contrôlée, c'est-à-dire la vidéo
+  lue à l'envers. Elle n'est pas versionnée, car les vidéos sont ignorées par
+  Git.
+- README : documents, arborescence, installation (fichier de verrouillage),
+  commandes, procédure courte qui renvoie au guide, nombre de tests, limites du
+  RAG mesurées, et catégorie enregistrée dans une alerte (l'alerte de l'ID 7
+  indique « truck » alors que le véhicule est compté « car »). Bandeaux de
+  `RAPPORT_FINAL.md` et `AUDIT_FINAL.md` complétés (contenu historique
+  inchangé).
+
+### 11.4 Résultats des tests
+
+- Projet : `pytest -q -W error` → **321 réussis** (320 + le test de régression
+  11.2-1).
+- Copie propre du dépôt (fichiers suivis et non ignorés, sans vidéo) :
+  **320 réussis, 1 ignoré** (vidéo de démonstration absente).
+- Copie propre avec la vidéo : **321 réussis**.
+
+### 11.5 Limites restantes (inchangées)
+
+Voir `README.md`, section 11, et `docs/GUIDE_DEMO.md` (synthèse) :
+- km/h jamais mesurés contre une référence, aucune calibration réelle validée ;
+- contresens jamais validé sur une vraie scène ;
+- feu HSV seulement sur données synthétiques ;
+- congestion non évaluée sur une vidéo dense ;
+- suivi et comptage validés sur une seule vidéo ;
+- RAG sans document réglementaire, recherche TF-IDF lexicale.
+
+## 12. Vitesse par véhicule, scènes réelles et sélection de scène (24/12/2026, non commité)
+
+Branche `feature/violations-ui`, HEAD `f03f4a9` (aucun commit). Modules des
+membres 1 à 3 inchangés depuis `37d0bec` (`detection.py`, `tracking_count.py`,
+`speed.py`, `speed_estimation.py`, `pipeline.py`, `video_loader.py`, `main.py`
+racine). `best.pt` inchangé, aucun réentraînement. Mesures sur RTX 4060, vrai
+modèle `best.pt`.
+
+### 12.1 Vitesse individuelle et alertes de vitesse
+
+- **Constat** : sur la vidéo de démonstration, aucune vitesse n'était visible.
+  `config.demo.json` masque les km/h non vérifiés (`show_unverified_kmh` faux,
+  conservé tel quel : la démo initiale ne change pas), et l'étiquette ne portait
+  ni statut ni limite. Par ailleurs, `SpeedEstimator` ne mesure qu'à l'intérieur
+  du quadrilatère de calibration : hors de cette zone, la vitesse est absente.
+- **Corrections (membre 4)** :
+  - `src/main.py` : 2e ligne d'étiquette par véhicule (`speed_label`,
+    `speed_status`) : vitesse stabilisée suivie de `*` si la calibration n'est
+    pas vérifiée, et statut « vitesse normale / vitesse indicative / dépassement
+    potentiel » ; « vitesse n/d » sans mesure (aucune valeur inventée). Bandeau :
+    `Limite[ DEMO]:L km/h(+M)`.
+  - `speed.demo_limit` (`config.py`, booléen validé) : la limite est un réglage
+    de démonstration ; recopié dans l'événement (`details.demo_limit`).
+  - Capture d'une alerte de vitesse : ligne « Limite DEMO 100 km/h + marge 10 =
+    seuil 110 km/h ; 5 mesures consécutives au-dessus » (`speed_limit_text`).
+  - Interface : bandeau orange « Dépassement potentiel INDICATIF … calibration
+    non vérifiée, PAS un excès confirmé » ; détail de l'alerte complété par
+    « (limite DEMO L + marge M) ».
+  - Explicabilité : « Nature de la limite : limite de DÉMONSTRATION », limite
+    correspondante ; la « vitesse estimée au déclenchement » est précisée comme
+    la **médiane des mesures consécutives au-dessus du seuil**, et la vitesse
+    stabilisée de l'image de l'alerte est ajoutée (lue dans `tracks.csv`).
+- **Vérification A40, ID 42** (`configs/autoroute_a40.json`) : alerte
+  `speeding_indicative` à 8,93 s (image 268). Le critère exact est le suivant :
+  vitesse stabilisée (médiane glissante de 5 estimations brutes, `SpeedSmoother`)
+  > 100 + 10 = 110 km/h pendant 5 mesures consécutives (`SpeedLimitChecker`,
+  membre 3). La valeur enregistrée, **113,9 km/h**, est la médiane de ces
+  5 valeurs stabilisées (code du membre 3). La vitesse stabilisée de la seule
+  image 268 vaut **111,9 km/h** (médiane de 113,9 ; 110,7 ; 111,9 ; 111,9 ;
+  114,0). Ce n'est pas une incohérence : les deux sont au-dessus du seuil. La
+  limite 100 km/h est une valeur de démonstration (panneau illisible) et la
+  calibration n'est **pas validée** : l'alerte est indicative. Cohérence
+  vérifiée entre la vidéo annotée, la capture, SQLite, l'export CSV et
+  l'explication (même ID, image, vitesse, limite et marge, `demo_limit`). Temps
+  = image / fps (temps vidéo, 30 fps), pas le temps de traitement. Le lissage
+  est tenu par ID ; une seule alerte par ID.
+- **Accélération brusque** : absente du cahier des charges (sections 7.1 à 7.4)
+  et du README ; non ajoutée.
+
+### 12.2 Contresens : saut de boîte et doubles détections
+
+- **Saut isolé** (fausse alerte réelle sur l'A40, ID 83, avec 5/5) : une boîte
+  qui passe d'un véhicule à un autre fausse exactement `window` comparaisons.
+  Les configurations de scène utilisent `min_observations` > `window`
+  (A40 : 8/5 ; parking inversé : 6/5) ; règle documentée dans `config.py`.
+  Les valeurs par défaut (5/5) ne changent pas.
+- **Doubles détections (bug confirmé, corrigé)** : sur l'A40 inversée,
+  23 alertes pour 23 IDs, mais l'ID 19 est une deuxième boîte sur le camion de
+  l'ID 5 (IoU 0,99) et l'ID 94 une deuxième boîte sur l'ID 78 (IoU 1,0), les
+  deux étant étiquetés tantôt « car », tantôt « truck ». Il y avait donc
+  2 alertes en trop pour le même véhicule. Correction dans `WrongWayDetector`
+  (membre 4) : pas de seconde alerte si, à l'image de l'alerte, la boîte
+  recouvre celle d'un ID déjà signalé avec IoU ≥ `wrong_way.duplicate_iou`
+  (0,8 par défaut, `null` = désactivé) ; l'ID est noté dans `duplicates`.
+  Rejeu sur les vraies traces puis pipeline complet : **21 alertes** (19 et 94
+  écartés) ; vidéo d'origine : toujours **0**. La paire 163/164 (IoU 0,70) est
+  conservée : il s'agit de deux voitures distinctes, vérifié sur l'image.
+- **Écart alertes / comptage** (A40 inversée, 24 comptés, 21 alertes) :
+  20 véhicules à la fois comptés et signalés. ID 186 : signalé, non compté (la
+  vidéo se termine avant la ligne). IDs 32 et 34 : comptés, non signalés ; il
+  s'agit d'un même camion détecté deux fois (**double comptage**), point au sol
+  au bord bas de l'image, hors de la zone de voie. IDs 95 et 126 : fragments de
+  2 images comptés, trop courts pour la règle (5 + 8 observations).
+- **Doubles détections ailleurs** : des paires semblables existent sur l'A40
+  (comptées deux fois : 12/19 et 173/174), sur Gau et sur Shanghai. Leur cause
+  est la suppression des doublons classe par classe du détecteur (membre 1),
+  non modifié sans autorisation. Recommandation au membre 1 : suppression des
+  doublons toutes classes confondues (`agnostic_nms`), à valider sur le jeu de test.
+
+### 12.3 Scènes réelles et configurations
+
+- **Vidéos** : 5 vidéos Wikimedia Commons et 2 séquences **contrôlées**
+  (inversées), décrites dans `docs/VIDEOS_TEST.md`. Licences, auteurs et SHA-1
+  ont été relus dans l'API Commons ; les SHA-1 locaux sont identiques. Les
+  vidéos ne sont pas versionnées.
+- **Configurations** : `configs/autoroute_a40.json`,
+  `configs/feu_gau_bischofsheim.json`, `configs/feu_shanghai.json`,
+  `configs/rue_munich_sendling.json`, `configs/trafic_dense_cuttack.json`,
+  `configs/parking_vitesses.json`. Aucune n'a le statut de calibration
+  `verified` ; toute limite associée à une calibration non vérifiée porte
+  `demo_limit`.
+- **Résultats mesurés** (analyses complètes, sans interruption) :
+
+| Vidéo | Images | IDs | Comptés | Alertes | Remarques |
+|---|---|---|---|---|---|
+| A40 | 735 | 77 | 25 (17 vers le bas, 8 vers le haut ; 23 car, 2 truck) | 1 vitesse indicative (ID 42) | comptage manuel ≈ 26 à 28 ; véhicules lointains manqués, doubles détections |
+| A40 inversée (contrôlée) | 735 | 70 | 24 | 21 contresens, 2 vitesses indicatives (ID 21, ID 143) | 23 contresens avant la correction 12.2 |
+| Parking (`config.demo.json`) | 377 | 6 | 4 | 2 vitesses indicatives, 1 feu rouge (simulé) | non-régression : identique à la section 11 |
+| Parking (`parking_vitesses`) | 377 | 6 | 4 | les mêmes, avec `demo_limit` | km/h affichés avec `*` |
+| Parking inversé (contrôlé) | 377 | 7 | 4 | 4 contresens (3,84 s ; 12,08 s ; 13,92 s ; 22,64 s), 2 vitesses indicatives, 2 feux rouges | |
+| Gau-Bischofsheim | 531 | 8 | 2 | aucune | feu : inconnu, jaune à 8,60 s, rouge à 11,57 s ; 3 franchissements pendant l'état inconnu ; aucun au rouge |
+| Shanghai | 234 | 18 | 4 | aucune | feu : rouge de 0,16 à 2,28 s, inconnu (caméra mobile), vert à 8,84 s |
+| Munich | 751 | 14 | 4 | aucune | caméra à la main (dérive ≈ 270 px) : comptage indicatif |
+| Cuttack | 3342 | 120 | 0 | aucune | **échec du détecteur** : 1 à 4 détections sur ≈ 30 véhicules ; congestion **non validée** |
+
+  Pour l'A40 inversée, les IDs et les alertes de vitesse sont ceux de l'analyse
+  relancée après la correction 12.2. Cohérence vérifiée sur cette analyse :
+  23 événements SQLite, 23 captures existantes, 23 lignes CSV, et une
+  explication complète.
+
+### 12.4 Interface : choix de la scène
+
+- **Constat** : le filtre « Parcourir… » ne proposait pas les fichiers `.webm`.
+  Aucune association vidéo ↔ configuration n'existait : on pouvait appliquer
+  la configuration du parking à une autre scène sans aucun avertissement.
+- **Ajouts** : `configs/scenes.json` (8 scènes) et `src/scenes.py` ; liste
+  « Scène » qui renseigne la vidéo et la configuration ; vidéo et configuration
+  affichées avant le lancement ; scène marquée « [vidéo absente] » avec un
+  message explicite ; une vidéo du catalogue choisie à la main reçoit sa
+  configuration, avec un message ; configuration non prévue pour la vidéo :
+  avertissement et demande de confirmation au lancement ; sélection manuelle
+  conservée.
+- **Essai réel** (vrai modèle, base temporaire) : scène A40, lancement, bandeau
+  indicatif de l'ID 42, puis arrêt (1,4 s). L'historique est rafraîchi. Scène
+  Shanghai : analyse complète en 13 s avec `feu_shanghai.json`
+  (feu HSV), puis historique et statistiques. Aucune boîte de dialogue.
+
+### 12.5 Lenteur de fin d'analyse (bug confirmé, corrigé)
+
+- **Symptôme** : le test « lancer, arrêter, autre scène » prenait 110 s seul et
+  624 s dans son fichier ; on avait mesuré environ 46 s dans `_finish`.
+- **Mesures séparées** (copies de bases réelles : `traffic_history.db` du projet,
+  6 analyses ; A40 inversée, 25 événements, 70 véhicules ; Cuttack,
+  120 véhicules) :
+  - requêtes SQLite : moins de 1 ms ;
+  - calcul des statistiques : moins de 15 ms ;
+  - préparation et insertion des tableaux Tk : moins de 25 ms ;
+  - graphiques matplotlib : 0,2 à 0,8 s (le premier appel du processus ajoute
+    environ 0,7 s de chargement) ;
+  - `_finish` complet : 0,2 à 0,74 s.
+
+  Aucune lenteur dans le cas réel.
+- **Cause** : `_finish` appelait `refresh_stats()`, qui ouvre une boîte
+  **modale** « Aucune analyse enregistrée » quand la base de la configuration
+  courante ne contient aucune analyse. La fenêtre étant masquée dans le test,
+  la boîte bloquait sans être visible. Avec cette boîte interceptée, la fin
+  d'analyse prend 0,33 s.
+- **Correction** : rafraîchissement automatique sans boîte modale
+  (`refresh_stats(interactive=False)`, message dans l'onglet Statistiques) et
+  seulement si l'analyse a un identifiant ; le bouton « Afficher » informe
+  toujours. Après correction, le test complet prend moins d'une seconde. Le test
+  de régression (`test_gui_fin_d_analyse_sans_boite_modale`) vérifie l'absence
+  de boîte modale et ne comporte aucun seuil de temps.
+
+### 12.6 Tests
+
+- Nouveau fichier `tests/test_speed_overlay_and_scenes.py` (46 tests) :
+  - statuts et étiquettes de vitesse, bandeau `DEMO`, `demo_limit`, capture et
+    explication ;
+  - saut isolé (5/5 contre 6 et 8), doubles détections ;
+  - les six configurations (validité, prudence, géométrie dans l'image,
+    paramètres clés) et le catalogue des scènes ;
+  - interface : liste, fichiers manquants, configuration non prévue,
+    paramètres réellement transmis au pipeline, lancement, arrêt puis autre
+    scène, fin d'analyse sans boîte modale.
+- `pytest -q -W error` (dossier du projet) : **367 réussis** en 1 min 46 s.
+- `git diff --check` : aucune erreur (seulement les avertissements LF/CRLF de
+  Git). Fichiers non suivis : aucun espace en fin de ligne.
+- Non réexécuté dans cette section : la suite dans une copie propre du dépôt
+  sans vidéo.
+
+### 12.7 Limites restantes
+
+- km/h jamais mesurés contre une référence ; aucune calibration validée.
+- Contresens démontré uniquement sur des séquences **contrôlées** (vidéos
+  inversées).
+- Lecture du feu démontrée sur 2 vraies vidéos, avec des plages HSV réglées par
+  scène et sans taux d'accord image par image ; aucun franchissement au rouge
+  réel observé.
+- Congestion : échec sur la seule vraie vidéo dense (détecteur).
+- Doubles détections du modèle : double comptage possible (membre 1/membre 2).
+- Munich et Shanghai filmés caméra à la main.
+
+## 13. Affichage des vitesses et interface finale (24/12/2026, non commité)
+
+État de départ : section 12 (367 tests). Fichiers des membres 1, 2 et 3
+(`detection.py`, `tracking_count.py`, `speed.py`, `speed_estimation.py`,
+`pipeline.py`, `video_loader.py`, `main.py` racine), `best.pt`, données et
+vidéos : **non modifiés**.
+
+### 13.1 Cause exacte du problème d'affichage des vitesses
+
+Reproduit sur les vidéos du parking et de l'A40 avant toute correction :
+
+1. **km/h masqués par configuration** : `config.json` et `config.demo.json`
+   ont `speed.calibration_status = "unverified"` et
+   `show_unverified_kmh = false` ; l'interface affichait donc « vitesse
+   masquee » pour tous les véhicules, y compris aux vitesses normales.
+2. **Ligne de vitesse sous la boîte** : elle sortait de l'image pour les
+   véhicules du bas (parking), donc invisible.
+3. **Texte de taille fixe** (échelle 0,45) : illisible une fois l'image
+   1080p réduite à la taille de la fenêtre.
+4. « vitesse n/d » confondait deux cas : début de suivi (moins de 3
+   estimations stabilisées) et véhicule hors du quadrilatère de calibration.
+5. La calibration de `config.json` correspond à une autre scène : appliquée à
+   une nouvelle vidéo, elle ne mesure rien d'utile.
+
+### 13.2 Corrections (`src/main.py`, membre 4)
+
+- Étiquette **au-dessus** de la boîte (`#ID catégorie`, puis vitesse), taille
+  proportionnelle à la résolution (`text_scale` : 0,5 à 1,4).
+- États explicites : « calcul en cours... », « hors zone de mesure »,
+  « mesure instable » (> 250 km/h), « vitesse masquee ».
+- Valeurs distinguées : `87 km/h` (calibration vérifiée) /
+  `~87 km/h est.` (estimation) ; `> seuil` au-dessus de limite + marge.
+- `SpeedDisplay` : valeur affichée tenue 0,5 s (lisibilité) ; les valeurs
+  enregistrées (`tracks.csv`, SQLite) ne changent pas.
+- Zone de mesure (quadrilatère de calibration) tracée en pointillés.
+- Préférence d'interface « Afficher les vitesses estimées » (active par
+  défaut, `results/app_settings.json`, `src/app_settings.py`) : force
+  `show_unverified_kmh` pour la session de l'interface seulement ; le mode
+  console suit la configuration.
+- Calibration d'une nouvelle vidéo depuis la page Paramètres
+  (`src/ui_settings.py`) : 4 coins et ligne à la souris, validation par
+  `config.py`, enregistrement dans `configs/local/` (ignoré par Git) ; les
+  configurations partagées ne sont pas écrasées.
+
+### 13.3 Fiabilité
+
+- `DuplicateMonitor` : signale les paires d'IDs simultanés dont les boîtes se
+  recouvrent (IoU ≥ 0,6, au moins 3 images) et si les deux ont été comptés ;
+  écrit `quality.json` et l'affiche (Historique, Tableau de bord). **Les
+  comptages ne sont pas modifiés** (aucune dégradation silencieuse ; la
+  correction de fond relève du détecteur, membre 1).
+- **21 contre 23 sur l'A40 inversée** (une seule exécution, interface réelle) :
+  23 alertes = 21 contresens + 2 vitesses indicatives. Les deux chiffres
+  étaient justes et ne comptaient pas la même chose. Les 21 contresens portent
+  la nature « Séquence contrôlée ».
+- Nature affichée de chaque événement (Séquence contrôlée, Simulation,
+  Estimation, Mesure calibrée, Détection) ; « Mesure calibrée » exige une
+  calibration vérifiée (un ancien événement `speeding` d'une analyse non
+  vérifiée s'affiche « Estimation »).
+- Exports CSV (filtres appliqués), rapport PDF, captures et base utilisent les
+  mêmes requêtes SQLite.
+
+### 13.4 Interface
+
+Refonte complète de `src/interface.py` (Tkinter conservé, moteur d'analyse
+inchangé) : thème sombre (`src/ui_theme.py`), barre latérale, pages Tableau de
+bord, Supervision vidéo, Infractions et événements, Historique, Assistant RAG,
+Explicabilité, Paramètres. Fonctions réelles ajoutées : pause / reprise de
+l'analyse, plein écran (F11 / Échap), calques affichables, relecture d'une
+analyse et de la séquence d'un événement (`src/ui_player.py`), rapport PDF
+(`statistics.export_report_pdf`), recherche et filtres. Aucune fonction
+factice : chaque bouton est couvert par un test ou a été exercé dans
+l'interface réelle.
+
+Autres fichiers : `src/interface_xai.py` (pages au thème), `src/scenes.py`
+(scènes locales), `.gitignore` (`configs/local/`), `configs/scenes.json`
+(texte d'usage du parking), `tests/conftest.py` (préférences et scènes locales
+isolées dans un dossier temporaire).
+
+Tests existants du membre 4 adaptés (aucun supprimé ni affaibli) :
+- `test_speed_overlay_and_scenes.py` : nouveaux textes et position de
+  l'étiquette (au-dessus de la boîte) ;
+- `test_wrong_way_and_speeding.py`, `test_interface.py` : les tests de km/h
+  masqués désactivent explicitement la préférence (sinon les estimations
+  s'affichent par défaut) ; recherche du bandeau indépendante de la largeur ;
+- `test_interface_xai.py` : nouvelle liste de pages.
+
+### 13.5 Mesures (interface réelle, `best.pt`, RTX 4060)
+
+- A40 : 735 images, 25 véhicules comptés ; pause vérifiée (image inchangée) ;
+  alerte indicative ID 42 à 00:08.93 (113,9* > 110* km/h) ; qualité : 13 paires
+  suspectes, 2 doubles comptages possibles.
+- Parking (démo) : 4 comptés, vitesses « ~11 km/h est. » affichées.
+- A40 inversée : 24 comptés, 21 contresens + 2 indicatives ; doublons de
+  contresens supprimés 19→5 et 94→78 ; 14 paires suspectes dont 1 comptée deux
+  fois (163/164, vérifiés auparavant comme deux voitures réelles : suspicion
+  seulement).
+- Relecture de séquence, RAG (question sur l'ID 42, sources citées),
+  explicabilité, paramètres et calibration : fonctionnels, sans boîte d'erreur.
+- Calibration A40 cohérente (bords convergents vers (864, 367)) ; les véhicules
+  lents du bas de l'image (16 à 35 km/h, contrôle en pixels) ne révèlent pas
+  d'erreur de calibration.
+- Captures : `docs/captures/` (`gui_dashboard`, `gui_supervision_vitesses`,
+  `gui_parking_vitesses`, `gui_contresens`, `gui_evenements`,
+  `gui_relecture`, `gui_history`, `gui_parametres`, `gui_calibration`,
+  `gui_rag`, `gui_explicabilite`, `gui_vehicles`, `gui_stats`).
+
+### 13.6 Tests
+
+- Nouveaux : `tests/test_speed_display_final.py` (9),
+  `tests/test_interface_final.py` (17).
+- `pytest -q -W error` : **393 réussis** (voir la validation finale ci-dessous).
+
+### 13.7 Limites restantes
+
+- km/h affichés « est. » : estimations, jamais mesurées contre une référence.
+- A40 : véhicules lointains et bas de l'image hors zone de mesure.
+- Doublons : signalés, non corrigés (détecteur du membre 1).
+- Débit variable (5 à 48 images/s) selon la charge de la machine.
+- Feu rouge : simulé sur le parking ; lecture HSV de Gau et Shanghai inchangée.
+- Congestion : échec du détecteur sur Cuttack.
+- Contresens : séquences contrôlées uniquement.

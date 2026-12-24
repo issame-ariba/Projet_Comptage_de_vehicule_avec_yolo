@@ -79,3 +79,51 @@ def test_zone_hors_image_refusee(tmp_path):
     cfg = scene_config(tmp_path, congestion={"zone": [[0, 0], [500, 0], [500, 100]]})
     with pytest.raises(AnalysisError, match="zone de congestion"):
         AnalysisSession(make_video(tmp_path / "scene.mp4"), cfg, detector=FakeDetector()).run()
+
+
+# ---------- m5 : validation des zones (audit de compatibilité) ----------
+U_SHAPE = [[0, 0], [40, 0], [40, 60], [60, 60], [60, 0], [100, 0], [100, 100], [0, 100]]
+
+
+@pytest.mark.parametrize("bad, message", [
+    ([[0, 0], [100, 100], [100, 0], [0, 60]], "se croisent"),           # exemple de l'audit
+    ([[0, 0], [100, 0], [0, 100], [100, 100]], "se croisent"),          # nœud papillon
+    ([[0, 0], [50, 50], [100, 0], [100, 100], [50, 50], [0, 100]], "se croisent"),  # contact en un sommet
+    ([[0, 0], [100, 0], [50, 0], [50, 80]], "revient sur lui-même"),    # pointe aplatie
+    ([[0, 0], [100, 0], [100, 0], [0, 100]], "identiques"),
+    ([[True, 0], [100, 0], [0, 100]], "booléen"),
+    ([[0, 0], [100, False], [0, 100]], "booléen"),
+    ([[0, 0], [100, 0], "x"], "point n°2"),
+])
+def test_zones_invalides_refusees_avec_message_clair(bad, message):
+    with pytest.raises(ValueError, match=message):
+        CongestionZone(bad)
+
+
+@pytest.mark.parametrize("good", [
+    SQUARE, U_SHAPE, [[0, 0], [100, 0], [50, 80]],
+    [[0, 0], [50, 0], [100, 0], [100, 100], [0, 100]],      # sommet aligné (pas de retour en arrière)
+    [[0.5, 0.5], [99.5, 0.5], [99.5, 99.5]],
+])
+def test_zones_valides_conservees(good):
+    z = CongestionZone(good)
+    assert len(z.points) == len(good)
+
+
+def test_regle_du_bord_inchangee_apres_validation():
+    z = CongestionZone(U_SHAPE)
+    assert z.contains((40, 30)) and z.contains((0, 0)) and z.contains((50, 60))   # bords et sommet
+    assert not z.contains((50, 30))                                               # creux du U
+
+
+def test_configuration_refuse_les_memes_zones(tmp_path):
+    import json
+    from config import ConfigError, load_config
+    for bad, message in [([[0, 0], [100, 100], [100, 0], [0, 60]], "se croisent"),
+                         ([[True, 0], [100, 0], [0, 100]], "congestion.zone")]:
+        p = tmp_path / "z.json"
+        p.write_text(json.dumps({"congestion": {"zone": bad}}), encoding="utf-8")
+        with pytest.raises(ConfigError, match=message):
+            load_config(p)
+    p.write_text(json.dumps({"congestion": {"zone": U_SHAPE}}), encoding="utf-8")
+    assert load_config(p)["congestion"]["zone"] == U_SHAPE

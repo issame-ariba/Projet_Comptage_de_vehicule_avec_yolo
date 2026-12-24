@@ -1,0 +1,123 @@
+{
+  "_commentaire": "Scene : videos/input/autoroute_a40_dortmund.webm (Wikimedia Commons, CC BY 3.0, voir docs/VIDEOS_TEST.md). Autoroute A40 a Dortmund filmee depuis un pont : chaussee de gauche vers la camera (vers le bas de l'image), chaussee de droite en eloignement (vers le haut). CALIBRATION APPROXIMATIVE (non verifiee) : homographie deduite du marquage allemand normalise (periode des tirets 18 m = 6 m + 12 m, voies de 3,5 m, chaussee de 7 m) sur le troncon a deux voies, controlee sur deux tirets non utilises (ecart 0,2 m) puis etendue a un rectangle de 20 m x 65 m couvrant les deux chaussees. Aucune mesure terrain : km/h INDICATIFS. Limite 100 km/h = valeur probable du panneau visible, lecture non confirmee (demo_limit).",
+  "line_y": 600,
+  "calibration": {
+    "image_points": [
+      [
+        520,
+        497
+      ],
+      [
+        900,
+        497
+      ],
+      [
+        953,
+        690
+      ],
+      [
+        7,
+        690
+      ]
+    ],
+    "width_m": 20.0,
+    "length_m": 65.0
+  },
+  "speed": {
+    "calibration_status": "unverified",
+    "show_unverified_kmh": true,
+    "unverified_alerts": "indicative",
+    "limit_kmh": 100.0,
+    "margin_kmh": 10.0,
+    "min_consecutive": 5,
+    "demo_limit": true
+  },
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 8,
+    "high_threshold": 16,
+    "slow_speed_kmh": 30.0,
+    "min_duration_s": 5.0,
+    "zone": [
+      [
+        520,
+        497
+      ],
+      [
+        900,
+        497
+      ],
+      [
+        953,
+        690
+      ],
+      [
+        7,
+        690
+      ]
+    ]
+  },
+  "wrong_way": {
+    "lanes": [
+      {
+        "name": "chaussee_gauche",
+        "allowed_direction": [
+          -610,
+          280
+        ],
+        "zone": [
+          [
+            776,
+            399
+          ],
+          [
+            819,
+            399
+          ],
+          [
+            366,
+            714
+          ],
+          [
+            0,
+            714
+          ],
+          [
+            0,
+            676
+          ]
+        ]
+      },
+      {
+        "name": "chaussee_droite",
+        "allowed_direction": [
+          130,
+          -270
+        ],
+        "zone": [
+          [
+            829,
+            399
+          ],
+          [
+            878,
+            399
+          ],
+          [
+            1010,
+            714
+          ],
+          [
+            477,
+            714
+          ]
+        ]
+      }
+    ],
+    "min_displacement_px": 15,
+    "min_observations": 8,
+    "window": 5
+  }
+}

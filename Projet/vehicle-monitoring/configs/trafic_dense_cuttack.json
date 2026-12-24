@@ -1,0 +1,13 @@
+{
+  "_commentaire": "Scene : videos/input/trafic_dense_cuttack.webm (Wikimedia Commons, CC BY-SA 3.0, voir docs/VIDEOS_TEST.md). Carrefour tres charge a Cuttack (Inde), camera fixe en hauteur : bus, voitures, motos, auto-rickshaws et pietons. Sert a tester la congestion (zone = chaussee au premier plan) et la stabilite du suivi en trafic dense. Les auto-rickshaws n'existent pas dans les 4 classes du modele (bus, car, motorbike, truck) : ils sont classes au mieux ou manques. Le trafic du premier plan circule surtout lateralement : le comptage par ligne horizontale est seulement indicatif. Aucune reference metrique fiable : PAS de calibration, aucune vitesse ; la congestion repose donc sur le nombre de vehicules dans la zone (seuils fixes pour cette scene).",
+  "line_y": 470,
+  "calibration": null,
+  "traffic_light": {"mode": "off"},
+  "congestion": {
+    "low_threshold": 6,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0,
+    "zone": [[330, 445], [570, 440], [1010, 560], [1080, 560], [1080, 606], [350, 606]]
+  }
+}
