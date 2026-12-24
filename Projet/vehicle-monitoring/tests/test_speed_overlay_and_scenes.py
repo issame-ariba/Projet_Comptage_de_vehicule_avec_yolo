@@ -218,10 +218,21 @@ def test_vrai_contresens_detecte_avec_min_obs_superieur_a_window():
 # ====================================================================
 # 4. Configurations de scène et catalogue
 # ====================================================================
-def test_six_configurations_de_scene_presentes():
+# configurations des 8 nouvelles vidéos réelles (docs/NOUVELLES_VIDEOS.md)
+NEW_SCENES = {"nouv_autoroute_e18_ramsum", "nouv_autoroute_e63_tampere", "nouv_feux_gaithersburg_md355",
+              "nouv_intersection_montreal_pie_ix", "nouv_intersection_tioumen", "nouv_rond_point_la_crosse",
+              "nouv_trafic_dense_e18_lysaker", "nouv_multi_categories_san_francisco"}
+
+
+def test_configurations_de_scene_presentes():
+    # 6 scènes de la section 12 + 8 nouvelles vidéos + 2 scènes réelles de recherche
+    # d'infractions du 24/12/2026 (aucune supprimée) + 1 configuration de TEST du
+    # comptage vélo (ligne déplacée à y=740, hors catalogue de démonstration)
     assert {p.stem for p in SCENE_CONFIGS} == {
         "autoroute_a40", "feu_gau_bischofsheim", "feu_shanghai", "parking_vitesses",
-        "rue_munich_sendling", "trafic_dense_cuttack"}
+        "rue_munich_sendling", "trafic_dense_cuttack"} | NEW_SCENES | {
+        "infra_contresens_jiangsu_s238", "infra_feu_chantier_ottawa",
+        "test_velo_tioumen_ligne740"}
 
 
 @pytest.mark.parametrize("path", SCENE_CONFIGS, ids=lambda p: p.stem)
@@ -240,7 +251,16 @@ def test_configuration_de_scene_valide_et_prudente(path):
 # résolution réelle des vidéos (vérifiée avec OpenCV, voir docs/VIDEOS_TEST.md)
 RESOLUTIONS = {"autoroute_a40": (1280, 720), "feu_gau_bischofsheim": (1920, 1080),
                "feu_shanghai": (1280, 720), "parking_vitesses": (768, 432),
-               "rue_munich_sendling": (1920, 1080), "trafic_dense_cuttack": (1080, 606)}
+               "rue_munich_sendling": (1920, 1080), "trafic_dense_cuttack": (1080, 606),
+               # nouvelles vidéos (MP4 convertis, mesurés avec OpenCV)
+               "nouv_autoroute_e18_ramsum": (1920, 1080), "nouv_autoroute_e63_tampere": (1920, 1080),
+               "nouv_feux_gaithersburg_md355": (1920, 1080), "nouv_intersection_montreal_pie_ix": (1920, 1080),
+               "nouv_intersection_tioumen": (1920, 1080), "nouv_rond_point_la_crosse": (1920, 1080),
+               "nouv_trafic_dense_e18_lysaker": (1280, 720), "nouv_multi_categories_san_francisco": (1920, 1080),
+               # recherche de vraies infractions (24/12/2026, mesurés avec OpenCV)
+               "infra_contresens_jiangsu_s238": (1280, 960), "infra_feu_chantier_ottawa": (1920, 1080),
+               # test du comptage vélo : même vidéo que nouv_intersection_tioumen
+               "test_velo_tioumen_ligne740": (1920, 1080)}
 
 
 def _points(cfg):
@@ -284,11 +304,15 @@ def test_parametres_importants_des_scenes():
 
 def test_catalogue_des_scenes_coherent():
     scenes = load_scenes()
-    assert len(scenes) == 8 and len({s.id for s in scenes}) == 8
+    assert len(scenes) == 18 and len({s.id for s in scenes}) == 18     # + 2 scènes infractions
     for s in scenes:
         assert s.config_exists, s.config                       # configs versionnées
-        assert s.video.parent == PROJECT_ROOT / "videos" / "input"
+        assert s.category, s.id                                # catégorie affichée dans l'interface
+        expected_dir = ("nouvelles" if s.id in NEW_SCENES
+                        else "infractions" if s.id.startswith("infra_") else "input")
+        assert s.video.parent.name == expected_dir and s.video.is_relative_to(PROJECT_ROOT / "videos" / "input")
         load_config(s.config)
+    assert NEW_SCENES <= {s.id for s in scenes}
     controlled = [s.id for s in scenes if s.controlled]
     assert controlled == ["autoroute_a40_inverse"]
     a40 = PROJECT_ROOT / "videos" / "input" / "autoroute_a40_dortmund.webm"

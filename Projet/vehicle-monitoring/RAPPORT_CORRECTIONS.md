@@ -1479,3 +1479,261 @@ Tests existants du membre 4 adaptés (aucun supprimé ni affaibli) :
 - Feu rouge : simulé sur le parking ; lecture HSV de Gau et Shanghai inchangée.
 - Congestion : échec du détecteur sur Cuttack.
 - Contresens : séquences contrôlées uniquement.
+
+## 14. Nouvelles vidéos réelles et diagnostic « vélo affiché comme moto » (24/12/2026, non commité)
+
+Travaux postérieurs au commit `f1e2485`, conservé tel quel. Aucun commit ni
+push. `best.pt` est inchangé (SHA-256 `e523a0a4…4bc1f`). Aucun réentraînement
+n'a été lancé.
+
+### 14.1 Huit nouvelles vidéos
+
+Les huit vidéos viennent de Wikimedia Commons (CC0, domaine public, CC BY,
+CC BY-SA) :
+- 2 autoroutes ;
+- 2 intersections urbaines ;
+- 1 avec feux de circulation ;
+- 1 rond-point ;
+- 1 en trafic dense ;
+- 1 multi-catégories.
+
+Elles sont converties en MP4 dans `videos/input/nouvelles/`, dossier ignoré par
+Git. Chaque vidéo a sa configuration `configs/nouv_*.json` et son entrée
+« Nouvelle - … » dans `configs/scenes.json`. Une catégorie de scène est ajoutée
+à toutes les scènes du catalogue.
+
+Sources, licences, caractéristiques, configurations et résultats :
+`docs/NOUVELLES_VIDEOS.md`.
+
+### 14.2 Interface (membre 4)
+
+- `src/scenes.py` : `video_info`, `calibration_state`, `describe_selection`,
+  `draw_preview_overlay`.
+- La page Supervision vidéo affiche la fiche de la sélection : catégorie,
+  résolution, img/s, durée et indicateur de calibration. L'aperçu montre la
+  ligne et les zones de la configuration choisie.
+- **Défaut réel corrigé** : après une analyse, l'aperçu d'une autre scène
+  restait affiché à côté des KPI, de la progression et du tableau de l'analyse
+  précédente. `_clear_live_panel()` remet désormais ce panneau à zéro au
+  lancement et à chaque aperçu.
+- `src/main.py`, `SpeedDisplay` : nouvel état d'affichage « dernière mesure »,
+  pour un véhicule mesuré puis sorti de la zone. Les alertes et les
+  enregistrements sont inchangés. Sur l'E18, le nombre d'images où une valeur
+  est affichée passe de 192 à 384.
+
+### 14.3 Résultats réels
+
+Tableau complet : `docs/NOUVELLES_VIDEOS.md`, § 7.
+
+| Scène | Comptés (app) | Référence |
+|---|---|---|
+| E18 Ramsum | 35 | 36 |
+| Lysaker | 46 | ≈ 48 |
+| Tioumen | 15 | ≈ 13 à 16 |
+| Gaithersburg | 12 | ≈ 20 |
+| E63 Tampere | 8 | ≈ 12 à 13 |
+| Montréal | 7 | ≈ 9 à 10 |
+| San Francisco | 7 | ≈ 12 |
+| La Crosse (drone) | 0 | ≈ 9 (échec du détecteur) |
+
+Les anciennes scènes sont identiques à la section 13 :
+- parking : 4 comptés ;
+- A40 : 25 comptés, 77 IDs ;
+- Cuttack : 0 compté.
+
+### 14.4 Vélo affiché comme moto
+
+- *Reproduction.* Le problème apparaît sur San Francisco (ID 354, images 739
+  à 747), sur Montréal (6 cyclistes) et sur Tioumen (1 cycliste, 5 IDs).
+- *Cause.* C'est le **modèle**. `best.pt` et `data.yaml` n'ont aucune classe
+  vélo, et le réseau donne le score « motorbike » au deux-roues (bus, car et
+  truck ≤ 0,009). La prédiction brute sans suivi est identique à la classe
+  affichée (102 images sur 103). Il n'y a aucune table de correspondance dans
+  `detection.py`, `tracking_count.py` ou l'étiquette affichée.
+- *Choix.* Aucune modification de classe dans le code : un renommage global
+  serait faux pour les vraies motos (Cuttack, Lysaker ID 23).
+- *Effet sur les comptages.* Aucun vélo compté dans ces vidéos.
+- *Contrôle.* Un modèle COCO a servi de contrôle indépendant, vérifié à l'œil.
+- *Outil.* `tools/diagnostic_velo_moto.py`.
+- *Proposition.* Ajouter une classe vélo annotée et réentraîner, avec l'accord
+  de l'équipe.
+- *Détail.* `docs/NOUVELLES_VIDEOS.md`, § 8.
+
+### 14.5 Tests
+
+Nouveaux fichiers :
+- `tests/test_nouvelles_videos.py` (31) ;
+- `tests/test_classes_modele.py` (5).
+
+Tests ajoutés aux fichiers existants :
+- 2 dans `tests/test_speed_display_final.py` ;
+- `tests/test_speed_overlay_and_scenes.py` étendu aux 16 scènes, sans
+  affaiblissement.
+
+`pytest -q -W error` : **447 réussis**.
+
+### 14.6 Limites restantes
+
+- Vélos classés « motorbike » ; « motorbike » sert aussi de classe fourre-tout
+  sur les scènes denses (piétons, objets).
+- Vues de drone et bus articulés non détectés.
+- Caméras à main levée : comptage seulement indicatif.
+- E18 : calibration approximative, km/h estimés.
+- Aucune infraction affirmée sur les nouvelles vidéos.
+
+## 15. Finalisation pour la présentation (24/12/2026, non commité)
+
+Synthèse complète, résultats par vidéo et scénario de démonstration :
+**`RAPPORT_FINAL_PROJET.md`**. Cette section ne liste que les corrections.
+
+### 15.1 Corrections (membre 4)
+
+- **RAG : questions sur les résultats d'une analyse** (« combien de véhicules
+  ? », « quelles catégories ? », « quelles alertes ? »). Les chiffres sont lus
+  dans SQLite (`explainability.explain_analysis`), avec leurs sources. Les
+  questions de règle restent documentaires (`assistant.analysis_topics`). Une
+  absence de données reçoit une réponse explicite.
+- **Explicabilité** : raison d'une vitesse indisponible
+  (`speed_unavailable_reason`), changement de classe présenté comme une
+  incertitude, rappel des 4 classes de `best.pt`.
+- **Vélo / moto** : vérification **optionnelle** par un modèle externe COCO
+  (`src/two_wheelers.py`, configuration `two_wheeler_check`). Elle ne change
+  ni la classe ni le comptage de `best.pt`. L'avis n'apparaît que sur une
+  boîte « motorbike ». Le modèle est téléchargé dans `models/externe/`, ignoré
+  par Git.
+- **Fin d'analyse après une erreur d'écriture** (disque plein, constaté) :
+  la fermeture de `tracks.csv` et l'enregistrement des véhicules sont
+  protégés ; l'analyse est close « error » avec son message (elle restait
+  « running »).
+- **Interface** :
+  - note des classes du modèle placée avant le tableau des catégories (elle
+    était coupée) ;
+  - `event_nature` partagée (`src/scenes.py`).
+
+### 15.2 Vérifications
+
+- `pytest -q -W error` complet ;
+- 16 vidéos réelles analysées : non-régression identique au § 12 ;
+- cohérence base / CSV / exports : 0 écart sur 12 scènes ;
+- parcours réel de l'interface (captures `docs/captures/final/`) ;
+- RAG avec un LLM local (Ollama démarré puis arrêté) et sans LLM.
+
+Modules des membres 1 à 3 et `best.pt` : inchangés.
+
+### 15.3 Propositions non appliquées
+
+- `agnostic_nms=True` (membre 1) : moins de paires de doubles boîtes, sans
+  réduire les doubles comptages observés.
+- Relever le seuil de confiance : rejeté (erreur de comptage plus forte).
+
+## 16. Vraies infractions, vitesse dans la supervision et catégories (24/12/2026, non commité)
+
+Détails, tableaux et chiffres : `RAPPORT_FINAL_PROJET.md`, § 11 et § 12.
+
+### 16.1 Vraies infractions et vitesse
+
+- **Recherche de vidéos libres** (Wikimedia Commons) : aucune infraction réelle
+  exploitable. Deux scènes réelles sont ajoutées comme **témoins** :
+  - `infra_contresens_jiangsu_s238` : caméra de trafic, 3 voies à sens vérifié,
+    0 contresens ;
+  - `infra_feu_chantier_ottawa` : voiture arrêtée au rouge ; résultat non
+    probant (caméra à la main).
+  Sources : `docs/NOUVELLES_VIDEOS.md`, § 11.
+- **Supervision de la vitesse** :
+  - colonne « Statut vitesse » avec la raison quand la vitesse est indisponible ;
+  - en-têtes « Vitesse affichée (lissée) », « Max (brute) », « Médiane (brute) » ;
+  - ligne « Limite » avec la source (`speed.limit_source`) et la nature
+    (DÉMONSTRATION, ESTIMÉ / VÉRIFIÉ) ; « non applicable » sans calibration.
+- **Correction d'interface** : le tableau des véhicules était masqué par les
+  notes ; il est de nouveau visible (test dédié).
+
+### 16.2 Catégories
+
+- **Diagnostic** sur 135 véhicules comptés et étiquetés à la main :
+  - erreurs du **modèle** : 5 camions → car, 2 camions → bus, 1 bus → car ;
+  - 4 doubles comptages (boîtes géantes, double boîte car/truck, changement
+    d'ID) ;
+  - les 119 voitures sont bien classées.
+- **Correction** (`src/categories.py`, `src/main.py`) : une catégorie par ID,
+  la même dans la vidéo, le tableau, la base, les alertes, le CSV, le PDF et le
+  RAG :
+  - après le comptage : la classe du comptage, figée ;
+  - avant : la classe majoritaire, avec hystérésis ;
+  - la classe brute de chaque image reste dans `tracks.csv`.
+- **Effet** :
+  - changements d'étiquette d'un même ID : 730 → 75 sur 7 vidéos ;
+  - alertes dont la catégorie diffère de la base : 1 → 0 ;
+  - comptages, IDs, vitesses et alertes inchangés.
+- **Évalués, non appliqués** :
+  - vote pondéré : 0 correction et 1 erreur ajoutée ;
+  - `agnostic_nms` : catégories inchangées et 1 double comptage de plus ;
+    décision laissée au membre 1.
+- **Vélos** : mode optionnel `two_wheeler_check.count_bicycles_separately`
+  (modèle externe COCO, AGPL-3.0), sans double comptage. Il est désactivé par
+  défaut.
+- **Réentraînement** : plan dans `docs/PLAN_REENTRAINEMENT_CATEGORIES.md`.
+  Aucun entraînement n'a été lancé ; `best.pt` est inchangé.
+
+### 16.3 Tests
+
+`pytest -q -W error` : 516 réussis. Nouveaux fichiers de test :
+`test_vitesse_supervision.py`, `test_scenes_infractions.py`,
+`test_categories.py`. Aucun test supprimé ni affaibli, aucun `skip` ni `xfail`.
+
+## 17. Modèle 5 classes, garde anti-double comptage et erreur Tkinter (24/12/2026, non commité)
+
+Détails, tableaux et chiffres : `RAPPORT_FINAL_PROJET.md`, § 13.
+
+### 17.1 Modèle de détection
+
+- **Jeu de données v2** (`tools/preparer_dataset_v2.py`, `data/dataset_v2/`,
+  non versionné) : Roboflow (CC BY 4.0), COCO val2017 et images de 12 vidéos
+  du projet aux classes vérifiées. Le découpage est fait par vidéo : les
+  6 vidéos de test sont exclues de l'entraînement.
+- **Entraînement réel** : YOLO11n initialisé depuis COCO, 80 époques, avec une
+  interruption et une reprise pendant l'alerte disque. Il produit
+  `models/best_5classes_v1.pt` (métadonnées dans `models/best_5classes_v1.json`).
+  `best.pt` est inchangé.
+- **Évaluation** (`tools/evaluer_modeles.py`) sur 66 images indépendantes :
+  mAP50 0,090 (`best.pt`) contre 0,395 (5 classes). Le rappel « car » passe de
+  0,195 à 0,653.
+- **En comptage**, le résultat est mitigé : plus de doubles sur les véhicules
+  longs et de faux « motorbike ». `best.pt` reste donc le modèle par défaut.
+- **Choix du modèle dans l'interface** (`src/app_settings.py`,
+  `src/ui_settings.py`, `src/interface.py`) : sélection dans Paramètres, et
+  note des classes du modèle utilisé affichée dans la Supervision.
+
+### 17.2 Doubles comptages
+
+`src/count_guard.py` définit `GuardedTrackerCounter`, une sous-classe : le
+module du membre 2 n'est pas modifié. Elle applique deux règles (R1 boîte
+éphémère englobante, R2 recouvrement persistant avec un ID déjà compté).
+
+Chaque franchissement écarté est tracé dans `quality.json`, l'historique, le
+tableau de bord, l'explication et le RAG (`src/main.py`, `src/interface.py`,
+`src/explainability.py`, `src/interface_xai.py`, `src/assistant.py`).
+
+Résultat : 3 doubles réels évités, sans retirer de vrai véhicule voisin.
+SF #351 n'est pas corrigé.
+
+### 17.3 Erreur Tkinter
+
+La cause était la destruction d'objets Tk par le ramasse-miettes dans le
+thread d'analyse, et un `join()` bloquant à la fermeture. Correction :
+`release_tk_garbage()` dans le thread principal, et une fermeture non
+bloquante par `after()`. Vérifié par un test qui reproduit l'erreur et par un
+parcours réel, avec fermeture pendant une analyse : 0 exception.
+
+### 17.4 Tests
+
+`pytest -q -W error` : 544 réussis. Nouveaux fichiers : `test_count_guard.py`,
+`test_tk_thread_gc.py`, `test_choix_modele.py`, `test_analyses_orphelines.py`.
+
+Ajustements, sans affaiblissement :
+- `test_speed_overlay_and_scenes.py` : la configuration de test
+  `test_velo_tioumen_ligne740` est déclarée ;
+- `test_tk_thread_gc.py` : la marge du test de fermeture était trop serrée
+  face au `gc.collect()` ; le test est rendu plus discriminant (fin d'analyse
+  de 2 s, seuil de 1 s).
+
+Aucun test supprimé, aucun `skip` ni `xfail`.

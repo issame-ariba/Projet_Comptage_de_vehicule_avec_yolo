@@ -1,0 +1,14 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/rond_point_la_crosse.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Rond-point US 14/61 - WI 35 a La Crosse (Wisconsin) filme par drone, vue plongeante ; vehicules tres petits (20 a 40 px). Sert a mesurer la limite du modele (entraine sur des cameras de surveillance). Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 900,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  }
+}

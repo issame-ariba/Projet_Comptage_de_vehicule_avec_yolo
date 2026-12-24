@@ -13,6 +13,7 @@ Architecture :
 
 Lancement : ``python -m src.main`` (ou ``python -m src.interface``).
 """
+import gc
 import json
 import logging
 import os
@@ -37,7 +38,10 @@ from . import app_settings
 from . import statistics as stats
 from . import ui_theme as theme
 from .database import Database
-from .scenes import SceneCatalogError, config_warning, load_scenes, same_path, scenes_for_video
+from .scenes import (NATURE_CALIBRATED, NATURE_CONTROLLED, NATURE_DETECTION,  # noqa: F401
+                     NATURE_ESTIMATE, NATURE_SIMULATION, event_nature)
+from .scenes import (SceneCatalogError, config_warning, describe_selection, draw_preview_overlay,
+                     load_scenes, same_path, scenes_for_video)
 from .traffic_light import STATE_LABELS_FR, ManualTrafficLight
 from .ui_player import VideoPlayer
 from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT, SPEEDING, SPEEDING_INDICATIVE,
@@ -149,6 +153,50 @@ def fmt_speed_mode(value, mode):
     return fmt_speed(value, mode != SPEED_MODE_MASKED, mode == SPEED_MODE_VERIFIED)
 
 
+# En-têtes du tableau des véhicules : « Vitesse affichée (lissée) » = valeur de
+# SpeedDisplay, identique à l'étiquette vidéo ; « Max (brute) » / « Médiane (brute) »
+# = agrégats des vitesses BRUTES du membre 3, identiques à l'historique et au CSV.
+
+
+SPEED_UNAVAILABLE_REASONS = {
+    "calcul": "indisponible : calcul en cours (moins de 0,5 s de suivi dans la zone)",
+    "hors_zone": "indisponible : hors de la zone de mesure",
+    "instable": "indisponible : mesure instable (valeur > 250 km/h rejetée)",
+}
+
+
+def vehicle_speed_status(v, speed_available, calibration_verified, mode):
+    """Statut de la vitesse d'un véhicule suivi, affiché dans le tableau de la
+    supervision : « calibrée », « estimée », « dernière mesure (…) » ou
+    « indisponible : raison ». Aucune valeur n'est déduite ici : on ne fait que
+    nommer l'état calculé par ``SpeedDisplay`` (src/main.py)."""
+    if not speed_available:
+        return "indisponible : scène non calibrée (distance réelle inconnue)"
+    basis = "calibrée" if calibration_verified else "estimée"
+    state = v.get("speed_state")
+    if state in ("mesure", "derniere"):
+        if mode == SPEED_MODE_MASKED:
+            return "masquée (estimation non validée)"
+        return basis if state == "mesure" else f"dernière mesure ({basis}, hors zone)"
+    return SPEED_UNAVAILABLE_REASONS.get(state, "indisponible")
+
+
+def speed_limit_text(info):
+    """Ligne « Limite » de la supervision, COURTE (le tableau des véhicules doit
+    rester visible) : valeur, marge, nature, source, et ce que vaut un
+    dépassement (estimé ou vérifié). Vide si aucune limite."""
+    if not info:
+        return ""
+    head = "Limite DÉMONSTRATION" if info.get("demo") else "Limite"
+    text = f"{head} {info['limit_kmh']:g} km/h (+{info.get('margin_kmh', 0):g})"
+    if info.get("calibrated") is False:
+        return text + " : non applicable, scène non calibrée (aucune alerte de vitesse)."
+    text += f" • source : {info['source']}" if info.get("source") else " • source : non renseignée"
+    text += (" • dépassement VÉRIFIÉ" if info.get("calibration_verified")
+             else " • dépassement ESTIMÉ (indicatif)")
+    return text
+
+
 def analysis_speed_mode(analysis):
     """Mode d'affichage des km/h d'une analyse enregistrée (historique, statistiques)."""
     try:
@@ -165,37 +213,8 @@ def analysis_shows_kmh(analysis):
     return analysis_speed_mode(analysis) != SPEED_MODE_MASKED
 
 
-NATURE_CALIBRATED = "Mesure calibrée"
-NATURE_ESTIMATE = "Estimation"
-NATURE_SIMULATION = "Simulation"
-NATURE_CONTROLLED = "Séquence contrôlée"
-NATURE_DETECTION = "Détection"
 NATURE_CHOICES = ("Toutes", NATURE_DETECTION, NATURE_CALIBRATED, NATURE_ESTIMATE,
                   NATURE_SIMULATION, NATURE_CONTROLLED)
-
-
-def event_nature(event, analysis=None, controlled_videos=()):
-    """Nature d'un événement, pour ne jamais présenter une estimation ou une
-    simulation comme un fait établi :
-
-    - feu rouge avec feu SIMULÉ (mode schedule / manual) -> « Simulation » ;
-    - excès de vitesse d'une analyse à calibration vérifiée -> « Mesure calibrée » ;
-    - vitesse indicative, ou excès enregistré avec une calibration NON vérifiée
-      (anciennes analyses) -> « Estimation » ;
-    - vidéo d'une scène CONTRÔLÉE (ex. A40 lue à l'envers) -> « Séquence contrôlée » ;
-    - sinon « Détection » (alerte potentielle à vérifier)."""
-    etype = event.get("event_type")
-    analysis = analysis or {}
-    video = analysis.get("video_path")
-    if video and any(same_path(video, v) for v in controlled_videos):
-        return NATURE_CONTROLLED
-    if etype == RED_LIGHT and analysis.get("light_mode") in ("schedule", "manual"):
-        return NATURE_SIMULATION
-    if etype == SPEEDING_INDICATIVE:
-        return NATURE_ESTIMATE
-    if etype == SPEEDING:
-        return NATURE_CALIBRATED if analysis.get("calibration_status") == "verified" else NATURE_ESTIMATE
-    return NATURE_DETECTION
 
 
 def analysis_quality(analysis):
@@ -214,6 +233,34 @@ def fmt_time(t):
         return "—"
     t = float(t)
     return f"{int(t // 60):02d}:{t % 60:05.2f}"
+
+
+MODEL_CLASSES_NOTE = ("Classes du modèle de l'équipe (best.pt) : bus, car, motorbike, truck. "
+                      "Pas de classe vélo : un vélo est compté « motorbike ».")
+
+
+def model_classes_note(model_path):
+    """Note des classes pour le modèle utilisé (fichier <modèle>.json voisin s'il existe)."""
+    if not model_path or Path(model_path).name == "best.pt":
+        return MODEL_CLASSES_NOTE
+    info = app_settings.model_info(resolve_path(model_path))
+    return info.get("classes_note") or f"Modèle utilisé : {Path(model_path).name} (classes lues dans le modèle)."
+TWO_WHEELER_FR = {"velo probable": "vélo probable", "moto confirmee": "moto confirmée",
+                  "non confirme": "non confirmé"}
+SPEED_NOTE_IDLE = "Les vitesses s'affichent pendant l'analyse si une calibration est configurée."
+
+
+def release_tk_garbage():
+    """Libère DANS LE THREAD PRINCIPAL les objets Tk devenus inutiles.
+
+    Les graphiques matplotlib remplacés (et d'autres objets Tk pris dans des
+    cycles de références) ne sont détruits que par le ramasse-miettes. S'il se
+    déclenche dans le thread d'analyse pendant que le thread principal n'est
+    pas dans mainloop() (boîte de dialogue modale, attente de fin d'analyse à
+    la fermeture), Tkinter lève « RuntimeError: main thread is not in main
+    loop » dans Image.__del__ (reproduit, voir tests/test_tk_thread_gc.py).
+    """
+    gc.collect()
 
 
 class AnalysisController:
@@ -321,6 +368,15 @@ ANALYSIS_STATUS_FR = {"completed": "terminée", "stopped": "arrêtée", "error":
 ALL_ANALYSES = "Toutes les analyses"
 
 
+def analysis_status_fr(analysis):
+    """Statut lisible. Une analyse close au démarrage parce que son processus
+    avait disparu (voir Database.close_orphan_analyses) est dite « interrompue »."""
+    status = analysis.get("status")
+    if status == "error" and str(analysis.get("error_message") or "").startswith("Analyse interrompue"):
+        return "interrompue"
+    return ANALYSIS_STATUS_FR.get(status, status)
+
+
 class TrafficApp(tk.Tk):
     POLL_MS = 40
 
@@ -341,6 +397,8 @@ class TrafficApp(tk.Tk):
         self.scene_var = tk.StringVar(value=MANUAL_SCENE)
         self.selection_var = tk.StringVar(value="")
         self.scene_usage_var = tk.StringVar(value="")
+        # fiche de la vidéo choisie : catégorie, résolution, img/s, durée, calibration
+        self.scene_info_var = tk.StringVar(value="")
         try:
             self.scenes = load_scenes()
             self._scene_error = None
@@ -641,6 +699,9 @@ class TrafficApp(tk.Tk):
         self.selection_label = ttk.Label(source, textvariable=self.selection_var, style="Muted.TLabel",
                                          wraplength=1100, justify="left")
         self.selection_label.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.scene_info_label = ttk.Label(source, textvariable=self.scene_info_var, style="Panel.TLabel",
+                                          wraplength=1100, justify="left")
+        self.scene_info_label.grid(row=4, column=0, columnspan=4, sticky="w", pady=(2, 0))
         source.columnconfigure(1, weight=1)
         source.columnconfigure(2, weight=1)
 
@@ -760,19 +821,31 @@ class TrafficApp(tk.Tk):
         f.pack(fill="both", expand=True, pady=(4, 0))
         vehicles = ttk.Frame(tabs, style="Panel.TFrame", padding=8)
         tabs.add(vehicles, text="Véhicules et vitesses")
-        self.speed_note = tk.StringVar(
-            value="Les vitesses s'affichent pendant l'analyse si une calibration est configurée.")
+        self.speed_note = tk.StringVar(value=SPEED_NOTE_IDLE)
         ttk.Label(vehicles, textvariable=self.speed_note, style="PanelWarn.TLabel", wraplength=430,
                   justify="left").pack(anchor="w")
+        self.limit_note = tk.StringVar(value="")
+        ttk.Label(vehicles, textvariable=self.limit_note, style="Muted.TLabel", wraplength=430,
+                  justify="left").pack(anchor="w")
         cols = [("id", "ID"), ("cls", "Catégorie"), ("dir", "Sens"), ("counted", "Compté"),
-                ("cur", "Vitesse actuelle"), ("max", "Max"), ("med", "Médiane"),
-                ("n", "Mesures"), ("first", "Apparition"), ("last", "Dernière vue")]
-        f, self.vehicle_tree = self._tree(vehicles, cols, [45, 75, 90, 60, 110, 70, 75, 65, 80, 85],
+                ("cur", "Vitesse affichée (lissée)"), ("max", "Max (brute)"), ("med", "Médiane (brute)"),
+                ("vstat", "Statut vitesse"), ("n", "Mesures"), ("first", "Apparition"),
+                ("last", "Dernière vue")]
+        f, self.vehicle_tree = self._tree(vehicles, cols,
+                                          [45, 75, 90, 60, 150, 85, 110, 300, 65, 80, 85],
                                           10, hscroll=True)
         f.pack(fill="both", expand=True, pady=(4, 0))
         self._vehicle_rows = {}
         classes = ttk.Frame(tabs, style="Panel.TFrame", padding=8)
         tabs.add(classes, text="Catégories")
+        # notes packées EN BAS avant le tableau : elles restent visibles quelle que
+        # soit la hauteur du panneau (le tableau prend la place restante).
+        self.two_wheeler_var = tk.StringVar(value="")
+        ttk.Label(classes, textvariable=self.two_wheeler_var, style="Panel.TLabel", wraplength=430,
+                  justify="left").pack(side="bottom", anchor="w", pady=(4, 0))
+        self.model_note = ttk.Label(classes, text=MODEL_CLASSES_NOTE, style="PanelWarn.TLabel",
+                                    wraplength=430, justify="left")
+        self.model_note.pack(side="bottom", anchor="w", pady=(6, 0))
         f, self.class_tree = self._tree(classes, [("cls", "Catégorie"), ("n", "Comptés")], [200, 100], 6)
         f.pack(fill="both", expand=True)
 
@@ -919,7 +992,7 @@ class TrafficApp(tk.Tk):
         entry.bind("<KeyRelease>", lambda e: self.refresh_history())
         ttk.Label(filters, text="Statut", style="Panel.TLabel").pack(side="left")
         self.history_status = ttk.Combobox(filters, state="readonly", width=12,
-                                           values=["Tous", "terminée", "arrêtée", "en erreur", "en cours"])
+                                           values=["Tous", "terminée", "arrêtée", "interrompue", "en erreur", "en cours"])
         self.history_status.current(0)
         self.history_status.pack(side="left", padx=6)
         self.history_status.bind("<<ComboboxSelected>>", lambda e: self.refresh_history())
@@ -980,7 +1053,7 @@ class TrafficApp(tk.Tk):
         fps = a.get("fps") or 0
         duration = (a.get("frames_processed") or 0) / fps if fps else None
         lines = [f"Analyse n°{a['id']} — {Path(a['video_path']).name} — "
-                 f"{ANALYSIS_STATUS_FR.get(a['status'], a['status'])}",
+                 f"{analysis_status_fr(a)}",
                  f"Début {(a.get('started_at') or '').replace('T', ' ')}   fin "
                  f"{(a.get('finished_at') or '—').replace('T', ' ')}",
                  f"Vidéo {a.get('width')}x{a.get('height')} à {fps:g} img/s ; images traitées "
@@ -1001,6 +1074,10 @@ class TrafficApp(tk.Tk):
                          f"{quality.get('possible_double_counts', 0)} comptée(s) deux fois"
                          + (" : " + ", ".join(f"{p['ids'][0]}/{p['ids'][1]}" for p in pairs)
                             if pairs else ""))
+            avoided = quality.get("suppressed_double_counts") or {}
+            if avoided:
+                lines.append("Doubles comptages évités (franchissement non compté) : " + ", ".join(
+                    f"ID {k} = ID {v['duplicate_of']} ({v['rule'].split()[0]})" for k, v in avoided.items()))
             if sup:
                 lines.append("Alertes de contresens écartées comme doublons : "
                              + ", ".join(f"ID {k} (doublon de {v})" for k, v in sup.items()))
@@ -1104,8 +1181,31 @@ class TrafficApp(tk.Tk):
         text, warning = self.selection_summary()
         self.selection_var.set(text)
         self.selection_label.configure(foreground=theme.ORANGE if warning else theme.MUTED)
+        self._update_scene_info(video, config, current)
         if hasattr(self, "settings_page"):
             self.settings_page.on_selection_changed()
+
+    def _selected_config(self, config=None):
+        """Configuration validée de la sélection, ou None (absente ou invalide), sans boîte."""
+        config = self.config_var.get().strip() if config is None else config
+        if not config or not Path(config).is_file():
+            return None
+        try:
+            return load_config(config)
+        except ConfigError:
+            return None
+
+    def _update_scene_info(self, video, config, scene=None):
+        """Fiche affichée avant le lancement (vidéo réellement lue par OpenCV)."""
+        if not video:
+            self.scene_info_var.set("")
+            return
+        cfg = self._selected_config(config)
+        self.scene_info_var.set(describe_selection(video, cfg, scene))
+        # aperçu affiché : redessiner les lignes/zones de la NOUVELLE configuration
+        raw = getattr(self, "_preview_raw", None)
+        if raw is not None and self._mode == "idle" and same_path(raw[0], video):
+            self._show_frame(draw_preview_overlay(raw[1], cfg))
 
     def choose_config(self):
         path = filedialog.askopenfilename(title="Choisir une configuration", initialdir=PROJECT_ROOT,
@@ -1121,7 +1221,11 @@ class TrafficApp(tk.Tk):
         ok, frame = cap.read()
         cap.release()
         if ok:
-            self._show_frame(frame)
+            # aperçu avant lancement : ligne de comptage et zones de la configuration choisie
+            self._preview_raw = (path, frame)
+            if self._mode == "idle":
+                self._clear_live_panel()     # pas de chiffres d'une autre analyse à côté de l'aperçu
+            self._show_frame(draw_preview_overlay(frame, self._selected_config()))
             self.status_var.set(f"Aperçu : {Path(path).name}")
             self.video_title.set(f"Aperçu — {Path(path).name}")
         else:
@@ -1153,33 +1257,26 @@ class TrafficApp(tk.Tk):
         cfg = app_settings.session_config(cfg, self.settings)
         if self._mode == "replay":
             self._end_replay()
+        # aucun déchet Tk ne doit rester pour le ramasse-miettes du thread d'analyse
+        release_tk_garbage()
         try:
             session = self.controller.start(video, cfg)
         except Exception as exc:
             messagebox.showerror("Démarrage impossible", str(exc))
             return
+        self.model_note.configure(text=model_classes_note(cfg.get("model_path")))
         if hasattr(session, "display_layers"):
             session.display_layers = {k: bool(v.get()) for k, v in self.layer_vars.items()}
         self._mode = "analysis"
+        self._preview_raw = None             # l'image affichée sera celle de l'analyse
         self._current_analysis = None
         self._speed_mode = speed_display_mode(cfg)
-        for tree in (self.alert_tree, self.class_tree, self.vehicle_tree):
-            tree.delete(*tree.get_children())
-        self._vehicle_rows = {}
-        self._hide_banners()
-        # aucune valeur de l'analyse précédente ne reste affichée
-        for var in (self.kpi_total, self.kpi_active, self.kpi_light, self.kpi_cong):
-            var.set("—")
-        self.perf_var.set("Chargement du modèle…")
-        self.direction_var.set("Sens : —")
-        self.light_info.configure(text="")
-        self.alert_note.set("")
+        self._clear_live_panel("Chargement du modèle…")
         self.start_btn.state(["disabled"])
         self.stop_btn.state(["!disabled"])
         self.pause_btn.state(["!disabled"])
         self.replay_btn.state(["disabled"])
         self._set_pause_label(False)
-        self.progress["value"] = 0
         is_manual = isinstance(session.traffic_light, ManualTrafficLight)
         if is_manual:
             self.manual_frame.pack(fill="x", pady=2, after=self.light_info)
@@ -1189,6 +1286,27 @@ class TrafficApp(tk.Tk):
         self.status_var.set(f"Analyse en cours… (chargement du modèle) — {Path(video).name} "
                             f"avec {Path(self.config_var.get()).name}")
         _logger().info("Analyse lancée : %s (config %s)", video, self.config_var.get())
+
+    def _clear_live_panel(self, perf_text=""):
+        """Aucune valeur d'une analyse précédente ne reste affichée (KPI, tableaux,
+        progression) : au lancement, et à l'aperçu d'une nouvelle sélection. Les
+        résultats restent consultables dans Historique et le tableau de bord."""
+        for tree in (self.alert_tree, self.class_tree, self.vehicle_tree):
+            tree.delete(*tree.get_children())
+        self._vehicle_rows = {}
+        self._hide_banners()
+        for var in (self.kpi_total, self.kpi_active, self.kpi_light, self.kpi_cong):
+            var.set("—")
+        for label in (self.kpi_light_label, self.kpi_cong_label):
+            label.configure(foreground="")       # couleur du style KpiValue
+        self.perf_var.set(perf_text)
+        self.direction_var.set("Sens : —")
+        self.light_info.configure(text="")
+        self.alert_note.set("")
+        self.speed_note.set(SPEED_NOTE_IDLE)
+        self.two_wheeler_var.set("")
+        self.limit_note.set("")
+        self.progress["value"] = 0
 
     def _set_run_state(self, text, color):
         self.run_state.set(text)
@@ -1460,7 +1578,19 @@ class TrafficApp(tk.Tk):
         self.kpi_cong_label.configure(foreground=CONGESTION_HEX.get(level, theme.TEXT))
         self.class_tree.delete(*self.class_tree.get_children())
         for cls, n in sorted(s["by_class"].items()):
-            self.class_tree.insert("", "end", values=(cls, n))
+            label = "bicycle (modèle externe)" if cls == "bicycle" else cls
+            self.class_tree.insert("", "end", values=(label, n))
+        status = s.get("two_wheeler_status")
+        if s.get("bicycle_mode"):
+            note = (f"Vérification des deux-roues : {status}. Mode « vélos comptés à part » ACTIF : "
+                    "« bicycle » = « motorbike » de best.pt jugé vélo par le modèle externe, "
+                    "compté une seule fois (retiré de motorbike).")
+        elif not status or status == "désactivée":
+            note = ""
+        else:
+            note = (f"Vérification des deux-roues : {status}. Mention « ext. » = avis du "
+                    "modèle externe ; la catégorie comptée reste celle de best.pt.")
+        self.two_wheeler_var.set(note)
         bd = s["by_direction"]
         self.direction_var.set(f"Sens : vers le bas {bd.get('down', 0)} • vers le haut {bd.get('up', 0)}")
         perf = f"Image {s['frame'] + 1}"
@@ -1493,10 +1623,17 @@ class TrafficApp(tk.Tk):
                                 "vidéo) = estimations NON validées, pas des vitesses mesurées.")
         else:
             self.speed_note.set("Calibration déclarée vérifiée : vitesses calibrées.")
+        self.limit_note.set(speed_limit_text(s.get("speed_limit")))
         for v in s["vehicles"]:
-            values = (v["track_id"], v["vehicle_class"], DIRECTION_FR.get(v["direction"], v["direction"]),
-                      "oui" if v["counted"] else "non", fmt_speed_mode(v["current_speed_kmh"], mode),
+            category = v["vehicle_class"]
+            if v.get("two_wheeler") and category == "motorbike":   # avis externe : boîtes motorbike
+                category += f" ({TWO_WHEELER_FR.get(v['two_wheeler'], v['two_wheeler'])}, ext.)"
+            values = (v["track_id"], category, DIRECTION_FR.get(v["direction"], v["direction"]),
+                      "oui" if v["counted"] else "non",
+                      # même valeur que l'étiquette de la vidéo (lissée, dernière mesure)
+                      fmt_speed_mode(v.get("displayed_speed_kmh"), mode),
                       fmt_speed_mode(v["max_speed_kmh"], mode), fmt_speed_mode(v["median_speed_kmh"], mode),
+                      vehicle_speed_status(v, s["speed_available"], s["calibration_verified"], mode),
                       v["n_speed_samples"], fmt_time(v["first_time_s"]), fmt_time(v["last_time_s"]))
             iid = self._vehicle_rows.get(v["track_id"])
             if iid and self.vehicle_tree.exists(iid):
@@ -1538,7 +1675,7 @@ class TrafficApp(tk.Tk):
         self.analysis_tree.delete(*self.analysis_tree.get_children())
         shown = 0
         for a in analyses:
-            status_fr = ANALYSIS_STATUS_FR.get(a["status"], a["status"])
+            status_fr = analysis_status_fr(a)
             if query and query not in f"{a['id']} {a['video_path']} {a['started_at']}".lower():
                 continue
             if wanted_status not in ("", "Tous") and status_fr != wanted_status:
@@ -1547,7 +1684,9 @@ class TrafficApp(tk.Tk):
             q_text = ("—" if not quality else
                       f"{len(quality.get('duplicate_pairs', []))} paire(s)"
                       + (f", {quality['possible_double_counts']} compt. x2"
-                         if quality.get("possible_double_counts") else ""))
+                         if quality.get("possible_double_counts") else "")
+                      + (f", {len(quality['suppressed_double_counts'])} évité(s)"
+                         if quality.get("suppressed_double_counts") else ""))
             iid = self.analysis_tree.insert("", "end", values=(
                 a["id"], (a["started_at"] or "").replace("T", " "), Path(a["video_path"]).name, status_fr,
                 a["frames_processed"], a["total_count"], a["light_mode"], a["calibration_status"],
@@ -1577,7 +1716,7 @@ class TrafficApp(tk.Tk):
         self.recent_tree.delete(*self.recent_tree.get_children())
         for a in analyses[:8]:
             self.recent_tree.insert("", "end", values=(
-                a["id"], Path(a["video_path"]).name, ANALYSIS_STATUS_FR.get(a["status"], a["status"]),
+                a["id"], Path(a["video_path"]).name, analysis_status_fr(a),
                 a["total_count"], n_events.get(a["id"], 0)))
         self._stripe(self.recent_tree)
         self.refresh_events()
@@ -1822,7 +1961,7 @@ class TrafficApp(tk.Tk):
         self._update_kpis(analysis, vehicles, counted, events, speed, mode, counts)
         self.dashboard_page.subtitle.set(
             f"Analyse n°{analysis_id} — {Path(analysis['video_path']).name} — "
-            f"{ANALYSIS_STATUS_FR.get(analysis['status'], analysis['status'])}. Données réelles de la base.")
+            f"{analysis_status_fr(analysis)}. Données réelles de la base.")
         self._draw_charts(counted, events, vehicles, period)
 
     def _reset_kpis(self):
@@ -1875,6 +2014,10 @@ class TrafficApp(tk.Tk):
                 f"double(s) comptage(s) possible(s) (paires d'ID superposées, à vérifier) • "
                 f"{pairs} paire(s) suspecte(s) au total" if pairs else
                 "aucune double détection suspectée")
+            avoided = len(quality.get("suppressed_double_counts") or {})
+            if avoided:
+                self.dash_quality[2].set(self.dash_quality[2].get()
+                                         + f" • {avoided} double(s) évité(s) par la garde")
         else:
             self.dash_quality[0].set("—")
             self.dash_quality[1].configure(foreground=theme.TEXT)
@@ -1889,6 +2032,8 @@ class TrafficApp(tk.Tk):
             return
         if self._canvas:
             self._canvas.get_tk_widget().destroy()
+            self._canvas = None
+            release_tk_garbage()        # ancien graphique libéré ici, pas dans le thread d'analyse
         fig = Figure(figsize=(10, 5.4), dpi=90)
         ax1, ax2, ax3, ax4 = (fig.add_subplot(2, 2, i) for i in range(1, 5))
         theme.style_figure(fig, (ax1, ax2, ax3, ax4))
@@ -1977,14 +2122,34 @@ class TrafficApp(tk.Tk):
                 self.after_cancel(job)
             except tk.TclError:
                 pass
+        release_tk_garbage()
         super().destroy()
+
+    CLOSE_WAIT_MS = 100
+    CLOSE_TIMEOUT_S = 10.0
 
     def _on_close(self):
         if self.controller.is_running():
+            release_tk_garbage()
             if not messagebox.askyesno("Quitter", "Une analyse est en cours. L'arrêter et quitter ?"):
                 return
             self.controller.stop()
-            self.controller.join(timeout=10)
+            self.status_var.set("Arrêt de l'analyse avant fermeture…")
+            # attente NON bloquante : la boucle Tk continue de tourner pendant
+            # que le thread d'analyse se termine (un join() bloquant sortait le
+            # thread principal de mainloop() : « main thread is not in main loop »)
+            self._close_deadline = time.monotonic() + self.CLOSE_TIMEOUT_S
+            self._close_when_stopped()
+            return
+        self.destroy()
+
+    def _close_when_stopped(self):
+        if self.controller.is_running() and time.monotonic() < self._close_deadline:
+            self.after(self.CLOSE_WAIT_MS, self._close_when_stopped)
+            return
+        if self.controller.is_running():
+            _logger().warning("Fermeture : l'analyse ne s'est pas arrêtée en %.0f s",
+                              self.CLOSE_TIMEOUT_S)
         self.destroy()
 
 
@@ -1993,6 +2158,10 @@ def launch(config_path=None, video_path=None):
     if video_path:
         app.after(300, lambda: app._preview(str(video_path)))
     app.mainloop()
+    # après la fermeture : attendre la fin du thread d'analyse dans le thread
+    # principal, pour qu'aucun objet Tk ne soit détruit ailleurs à l'arrêt
+    app.controller.join(timeout=5)
+    gc.collect()
 
 
 if __name__ == "__main__":

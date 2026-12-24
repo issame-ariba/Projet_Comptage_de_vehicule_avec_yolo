@@ -1,0 +1,17 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/intersection_tioumen.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Carrefour rue Respoubliki / rue du 8-Mars a Tioumen (Russie), hiver, camera tenue a la main (leger tremblement). Vehicules vers la camera sur la gauche de l'image. Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 700,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  },
+  "two_wheeler_check": {
+    "enabled": true
+  }
+}

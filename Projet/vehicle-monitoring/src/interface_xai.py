@@ -105,7 +105,7 @@ class AssistantTab:
         self.category = ttk.Combobox(opts, state="readonly", width=20, values=list(CATEGORY_CHOICES))
         self.category.current(0)
         self.category.pack(side="left", padx=4)
-        ttk.Label(opts, text="Analyse (questions sur un véhicule ou un événement) :").pack(side="left", padx=(12, 0))
+        ttk.Label(opts, text="Analyse interrogée :").pack(side="left", padx=(12, 0))
         self.analysis = ttk.Combobox(opts, state="readonly", width=36, values=[LATEST])
         self.analysis.current(0)
         self.analysis.pack(side="left", padx=4)
@@ -137,10 +137,16 @@ class AssistantTab:
         self.build_button.pack(side="left", padx=2)
         ttk.Button(row, text="Ouvrir le document", command=self.open_document).pack(side="left", padx=2)
         _set_text(self.answer_text,
-                  "Posez une question sur le fonctionnement du système, ses paramètres ou ses règles, "
-                  "ou sur un événement (ex. « Pourquoi le véhicule ID 7 a-t-il reçu une alerte ? »).\n\n"
-                  "Les faits sur un événement viennent des données enregistrées ; les documents "
-                  "servent à expliquer les règles. Les alertes sont des alertes POTENTIELLES, à "
+                  "Exemples de questions :\n"
+                  "  • sur les résultats de l'analyse choisie : « Combien de véhicules ont été "
+                  "comptés ? », « Quelles catégories ont été détectées ? », « Quelles alertes ont "
+                  "été générées ? », « Fais le bilan de la scène. » ;\n"
+                  "  • sur un véhicule ou un événement : « Pourquoi le véhicule ID 7 a-t-il reçu "
+                  "une alerte ? » ;\n"
+                  "  • sur les règles et le fonctionnement : « Quelle est la règle du feu rouge ? ».\n\n"
+                  "Les chiffres viennent toujours de la base de l'analyse (jamais d'un modèle de "
+                  "langage) ; les documents indexés servent à citer les règles. "
+                  "Les alertes sont des alertes POTENTIELLES, à "
                   "vérifier par un humain.")
         self.load_index()
 
@@ -416,7 +422,9 @@ class ExplainTab:
         tid = int(self.track.get())
         rows = self._tracks(analysis).get(tid, [])
         mode = xai.speed_mode_of(analysis)
-        summary = xai.track_summary(rows, mode)
+        summary = xai.track_summary(rows, mode, xai.analysis_config(analysis),
+                                     xai.two_wheeler_info(analysis, tid),
+                                     xai.suppressed_count_info(analysis, tid))
         if summary is None:
             _set_text(self.text, f"Aucune détection enregistrée pour l'ID {tid}.")
             return

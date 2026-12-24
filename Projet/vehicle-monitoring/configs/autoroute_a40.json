@@ -30,7 +30,8 @@
     "limit_kmh": 100.0,
     "margin_kmh": 10.0,
     "min_consecutive": 5,
-    "demo_limit": true
+    "demo_limit": true,
+    "limit_source": "panneau visible dans la video, valeur probable 100 km/h, lecture NON confirmee"
   },
   "traffic_light": {
     "mode": "off"

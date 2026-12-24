@@ -1,0 +1,17 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/intersection_montreal_pie_ix.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Intersection Pie-IX / Sherbrooke (Montreal), camera a main levee (recadrage vers 9 s). Trafic surtout lateral (bus, voitures), pietons et cyclistes. La ligne de comptage horizontale capte peu de franchissements (limite du module de comptage). Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 620,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  },
+  "two_wheeler_check": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "_commentaire": "Scene REELLE : videos/input/nouvelles/infractions/feu_chantier_colonel_by_ottawa.webm (Wikimedia Commons, File:Temporary_traffic_signal_at_Colonel_By_Drive.webm, auteur 137a, CC0 ; voir docs/NOUVELLES_VIDEOS.md section 11). Feu de chantier alterne sur Colonel By Drive (Ottawa), panneau 'STOP HERE ON RED SIGNAL / LIGNE D'ARRET AU FEU ROUGE'. Observation manuelle : le feu reste ROUGE pendant les 20 s ; la voiture blanche de la voie de droite reste ARRETEE au rouge (cas 'vehicule arrete au rouge -> aucune alerte attendue') ; les voitures de la voie de gauche viennent en sens inverse et sont commandees par un autre feu, non visible. LIMITE MAJEURE : camera tenue a la main avec panoramique et zoom (environ 10-18 s), donc la ROI du feu et la ligne d'arret, fixes en pixels, ne restent pas alignees sur la scene ; ce n'est PAS une camera fixe. ROI et ligne relevees sur l'image 0. La ligne d'arret materielle n'est pas visible : ligne placee devant la voiture arretee (hypothese). Pas de calibration : km/h non affiches.",
+  "line_y": 900,
+  "calibration": null,
+  "traffic_light": {"mode": "hsv", "roi": [1238, 222, 1288, 272]},
+  "stop_line": {"points": [[880, 900], [1560, 900]], "crossing_direction": "up"},
+  "violations": {"confirm_frames": 3, "min_red_duration_s": 0.5, "allowed_directions": ["up"]},
+  "output": {"save_video": false, "save_captures": true}
+}

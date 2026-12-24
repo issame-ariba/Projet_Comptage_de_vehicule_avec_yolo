@@ -1,0 +1,17 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/trafic_dense_e18_lysaker.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). E18 a Lysaker (Norvege), trafic dense sur 2 x 3 voies, camera fixe en hauteur ; voitures, bus articule, camions, une moto. Les voies sont en diagonale : la ligne de comptage horizontale (seule possible avec le module du membre 2) est franchie en biais. Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 450,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 8,
+    "high_threshold": 16,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  },
+  "two_wheeler_check": {
+    "enabled": true
+  }
+}

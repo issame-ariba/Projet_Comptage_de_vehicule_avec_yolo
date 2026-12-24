@@ -3,5 +3,6 @@
   "line_y": 760,
   "calibration": null,
   "traffic_light": {"mode": "off"},
-  "congestion": {"low_threshold": 6, "high_threshold": 12, "slow_speed_kmh": 10.0, "min_duration_s": 5.0}
+  "congestion": {"low_threshold": 6, "high_threshold": 12, "slow_speed_kmh": 10.0, "min_duration_s": 5.0},
+  "two_wheeler_check": {"enabled": true}
 }

@@ -175,6 +175,7 @@ class CalibrationDialog:
 
 
 class SettingsPage:
+    DEFAULT_MODEL_LABEL = "Celui de la configuration (models/best.pt par défaut)"
     FIELDS = (("limit_kmh", "Limite de vitesse (km/h, vide = désactivée)"),
               ("margin_kmh", "Marge de tolérance (km/h)"),
               ("min_consecutive", "Mesures consécutives avant alerte"),
@@ -213,6 +214,22 @@ class SettingsPage:
                              "la vidéo, mémorisées automatiquement. La vidéo enregistrée garde toujours "
                              "toutes les annotations.",
                   style="Muted.TLabel", wraplength=390, justify="left").pack(anchor="w")
+
+        model_card = app._card(left, "Modèle de détection")
+        model_card.outer.pack(fill="x", pady=5)
+        self._models = app_settings.available_models()
+        self.model_choices = [self.DEFAULT_MODEL_LABEL] + [f"{rel} — {label}" for rel, label in self._models]
+        self.model_combo = ttk.Combobox(model_card, state="readonly", width=52, values=self.model_choices)
+        current = app.settings.get("detection_model", "")
+        idx = next((i + 1 for i, (rel, _l) in enumerate(self._models) if rel == current), 0)
+        self.model_combo.current(idx)
+        self.model_combo.bind("<<ComboboxSelected>>", lambda _e: self.save_model())
+        self.model_combo.pack(anchor="w")
+        ttk.Label(model_card, text="best.pt (4 classes, modèle de l'équipe) reste le modèle par défaut ; "
+                                   "un autre modèle du dossier models/ peut être choisi pour les "
+                                   "prochaines analyses. Le modèle utilisé est enregistré dans "
+                                   "l'historique de chaque analyse.",
+                  style="Muted.TLabel", wraplength=390, justify="left").pack(anchor="w", pady=(4, 0))
 
         help_card = app._card(left, "Calibrer une nouvelle vidéo")
         help_card.outer.pack(fill="both", expand=True, pady=5)
@@ -341,6 +358,14 @@ class SettingsPage:
         self.app.settings["show_estimated_speeds"] = bool(self.show_est.get())
         app_settings.save(self.app.settings)
         self.app.status_var.set("Préférence d'affichage enregistrée (appliquée à la prochaine analyse).")
+
+    def save_model(self):
+        idx = self.model_combo.current()
+        chosen = self._models[idx - 1][0] if idx > 0 else ""
+        self.app.settings["detection_model"] = chosen
+        app_settings.save(self.app.settings)
+        self.app.status_var.set(f"Modèle de détection : {chosen or 'celui de la configuration'} "
+                                "(appliqué à la prochaine analyse).")
 
     def save_scene(self):
         raw = self.validate()

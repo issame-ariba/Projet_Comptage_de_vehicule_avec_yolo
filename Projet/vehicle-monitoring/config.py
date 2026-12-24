@@ -50,6 +50,9 @@ DEFAULT_CONFIG = {
         # apparaître des alertes), pas la limite réglementaire de la scène :
         # affiché « Limite DEMO » dans la vidéo et recopié dans les événements.
         "demo_limit": False,
+        # origine de limit_kmh, affichée dans la supervision (ex. « panneau
+        # 60 km/h visible dans la vidéo ») ; None = source non renseignée.
+        "limit_source": None,
     },
     "traffic_light": {
         # "off" | "hsv" (couleur dans une ROI) | "schedule" (cycle simulé)
@@ -111,6 +114,24 @@ DEFAULT_CONFIG = {
     # « window » comparaisons ; avec min_observations > window il ne peut pas
     # déclencher seul une alerte (fausse alerte observée sur l'A40 avec 5/5).
     "wrong_way": None,
+    # Vérification des deux-roues par un modèle EXTERNE pré-entraîné sur COCO
+    # (src/two_wheelers.py). best.pt n'a pas de classe vélo : pour les véhicules
+    # qu'il classe « motorbike », le modèle externe donne une MENTION distincte
+    # (« vélo probable », « moto confirmée », « non confirmé »). La classe de
+    # best.pt, les comptages et les alertes ne changent pas. Désactivée par
+    # défaut ; modèle absent -> vérification non faite, avec un statut explicite.
+    "two_wheeler_check": {
+        "enabled": False,
+        "model_path": "models/externe/yolo11n.pt",
+        "conf": 0.25,
+        "max_checks": 5,          # vérifications au plus par véhicule
+        "every_n_frames": 2,      # écart minimal entre deux vérifications d'un même véhicule
+        # Mode EXPLICITE (désactivé par défaut) : un véhicule « motorbike » dont
+        # l'avis du modèle externe est « vélo probable » est compté dans la
+        # catégorie « bicycle » au lieu de « motorbike » (même ID, compté une
+        # seule fois). Exige enabled = true. Voir src/categories.py.
+        "count_bicycles_separately": False,
+    },
     # Assistant documentaire (RAG) local, voir docs/RAG.md.
     "rag": {
         # Liste des sources et de leur catégorie (technique / reglementaire /
@@ -198,6 +219,9 @@ def validate_config(cfg):
         raise ConfigError("speed.show_unverified_kmh doit valoir true ou false.")
     if not isinstance(speed.get("demo_limit"), bool):
         raise ConfigError("speed.demo_limit doit valoir true ou false.")
+    src = speed.get("limit_source")
+    if src is not None and (not isinstance(src, str) or not src.strip()):
+        raise ConfigError("speed.limit_source doit être un texte non vide (ou null).")
     sw =speed.get("smoothing_window")
     if isinstance(sw, bool) or not isinstance(sw, int) or sw < 1:
         raise ConfigError(f"speed.smoothing_window doit être un entier >= 1, reçu : {sw!r}")
@@ -280,6 +304,7 @@ def validate_config(cfg):
         except ValueError as exc:
             raise ConfigError(f"congestion.zone : {exc}") from None
     _validate_wrong_way(cfg.get("wrong_way"))
+    _validate_two_wheelers(cfg.get("two_wheeler_check"))
     _validate_rag(cfg.get("rag"))
     return cfg
 
@@ -345,6 +370,26 @@ def _validate_wrong_way(ww):
     dup = ww["duplicate_iou"]
     if dup is not None and (not _number(dup) or not 0 < dup <= 1):
         raise ConfigError("wrong_way.duplicate_iou doit être null ou dans ]0, 1].")
+
+
+def _validate_two_wheelers(tw):
+    if not isinstance(tw, dict):
+        raise ConfigError("two_wheeler_check doit être un objet.")
+    if not isinstance(tw.get("enabled"), bool):
+        raise ConfigError("two_wheeler_check.enabled doit être true ou false.")
+    if not isinstance(tw.get("model_path"), str) or not tw["model_path"].strip():
+        raise ConfigError("two_wheeler_check.model_path doit être un texte non vide.")
+    if not _number(tw.get("conf")) or not 0 < tw["conf"] < 1:
+        raise ConfigError("two_wheeler_check.conf doit être dans ]0, 1[.")
+    for key, low in (("max_checks", 2), ("every_n_frames", 1)):
+        v = tw.get(key)
+        if isinstance(v, bool) or not isinstance(v, int) or v < low:
+            raise ConfigError(f"two_wheeler_check.{key} doit être un entier >= {low}.")
+    if not isinstance(tw.get("count_bicycles_separately", False), bool):
+        raise ConfigError("two_wheeler_check.count_bicycles_separately doit être true ou false.")
+    if tw.get("count_bicycles_separately") and not tw["enabled"]:
+        raise ConfigError("two_wheeler_check.count_bicycles_separately exige enabled = true "
+                          "(l'avis vélo vient du modèle externe).")
 
 
 RAG_EMBEDDING_BACKENDS = ("tfidf", "ollama")

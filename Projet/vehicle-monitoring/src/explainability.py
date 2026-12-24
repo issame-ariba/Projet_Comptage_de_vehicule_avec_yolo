@@ -46,6 +46,20 @@ NOT_RECORDED = "non enregistré"
 CONFIDENCE_LIMIT = ("La confiance YOLO est le score de sortie du modèle pour cette boîte : elle "
                     "indique à quel point le modèle est sûr, pas POURQUOI il a reconnu cette "
                     "classe. Ce n'est pas une explication du modèle.")
+MODEL_CLASSES_LIMIT = ("Le modèle de l'équipe (best.pt) ne connaît que 4 classes : bus, car, "
+                       "motorbike, truck. Il n'a pas de classe vélo : un vélo reçoit la classe "
+                       "« motorbike » ; piétons ou objets peuvent aussi être pris pour un véhicule.")
+CATEGORY_RULE = ("Catégorie d'un véhicule : celle de best.pt à l'image où il franchit la ligne "
+                 "(figée, identique au comptage) ; avant le comptage, la classe la plus fréquente "
+                 "sur les images vues. Vidéo, alertes, base, exports et réponses utilisent cette "
+                 "même catégorie ; la classe brute de chaque image reste dans tracks.csv.")
+BICYCLE_MODE_LIMIT = ("Catégorie « bicycle » : mode explicite « vélos comptés à part ». Ce n'est pas "
+                      "une classe de best.pt : c'est un véhicule « motorbike » de best.pt jugé « vélo "
+                      "probable » par un modèle EXTERNE pré-entraîné (COCO), compté une seule fois "
+                      "(retiré de motorbike). Vérifié à l'image sur peu de cas : à confirmer par un humain.")
+COUNTING_RULE = ("Un véhicule est compté une seule fois, quand le CENTRE de sa boîte franchit la "
+                 "ligne de comptage horizontale ; sa catégorie et son sens sont ceux de l'image du "
+                 "franchissement.")
 LIGHT_SOURCE_FR = {"hsv": "couleur mesurée dans la vidéo (HSV, expérimental)",
                    "simulé": "feu SIMULÉ (cycle programmé, mode schedule)",
                    "manuel": "état saisi manuellement par l'opérateur"}
@@ -215,8 +229,56 @@ def explain_detection(row, previous=None, speed_mode="masked"):
     return e
 
 
-def track_summary(rows, speed_mode="masked"):
-    """Synthèse d'un suivi complet (toutes les lignes d'un ID)."""
+def speed_unavailable_reason(rows, cfg):
+    """Pourquoi aucune vitesse n'a été obtenue pour ce suivi (d'après la
+    configuration de l'analyse et les positions enregistrées)."""
+    if cfg is None:
+        return "configuration de l'analyse non enregistrée : raison inconnue"
+    calib = cfg.get("calibration")
+    if not calib:
+        return "scène NON calibrée : aucune vitesse n'est calculée (rien n'est estimé sans calibration)"
+    quad = np.array(calib["image_points"], np.float32)
+    inside = [r for r in rows if cv2.pointPolygonTest(quad, ground_point(r["bbox"]), False) >= 0]
+    if not inside:
+        return "le point au sol du véhicule n'est jamais entré dans la zone de mesure de vitesse"
+    span = inside[-1]["time_s"] - inside[0]["time_s"]
+    if span < 0.5:
+        return (f"présent seulement {span:.2f} s dans la zone de mesure : il faut au moins 0,5 s de "
+                "suivi pour estimer une vitesse")
+    return "aucune valeur fournie par l'estimateur (positions trop instables ou suivi interrompu)"
+
+
+def two_wheeler_info(analysis, track_id):
+    """Avis du modèle externe sur un deux-roues (two_wheelers.json), ou None."""
+    from config import resolve_path
+    tracks = (analysis or {}).get("tracks_csv")
+    if not tracks:
+        return None
+    try:
+        data = json.loads((resolve_path(tracks).parent / "two_wheelers.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (data.get("tracks") or {}).get(str(track_id))
+
+
+def suppressed_count_info(analysis, track_id):
+    """Franchissement écarté comme double comptage (quality.json), ou None."""
+    from config import resolve_path
+    tracks = (analysis or {}).get("tracks_csv")
+    if not tracks:
+        return None
+    try:
+        data = json.loads((resolve_path(tracks).parent / "quality.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (data.get("suppressed_double_counts") or {}).get(str(track_id))
+
+
+def track_summary(rows, speed_mode="masked", cfg=None, two_wheeler=None, suppressed=None):
+    """Synthèse d'un suivi complet (toutes les lignes d'un ID). ``cfg`` :
+    configuration de l'analyse, pour expliquer une vitesse indisponible ;
+    ``two_wheeler`` : avis du modèle externe (``two_wheeler_info``) ;
+    ``suppressed`` : franchissement écarté comme double (``suppressed_count_info``)."""
     if not rows:
         return None
     tid = rows[0]["track_id"]
@@ -245,16 +307,158 @@ def track_summary(rows, speed_mode="masked"):
           ", ".join(f"{DIRECTION_FR.get(k, k)} : {v}" for k, v in dirs.items()) or NOT_RECORDED,
           CALCULATED, "VehicleTrackerCounter (membre 2)")
     counted = [r for r in rows if r["counted"]]
-    e.add("Comptage", f"compté à l'image {counted[0]['frame']} (t = {counted[0]['time_s']:.2f} s)"
-          if counted else "non compté (ligne de comptage non franchie par cet ID)",
-          CALCULATED, "VehicleTrackerCounter (membre 2)")
+    if counted:
+        e.add("Comptage", f"compté à l'image {counted[0]['frame']} (t = {counted[0]['time_s']:.2f} s)",
+              CALCULATED, "VehicleTrackerCounter (membre 2)")
+    elif suppressed:
+        e.add("Comptage", f"NON compté : franchissement à l'image {suppressed['frame']} écarté comme double "
+              f"de l'ID {suppressed['duplicate_of']} ({suppressed['rule']})",
+              CALCULATED, "garde anti-double comptage (membre 4, src/count_guard.py)")
+    else:
+        e.add("Comptage", "non compté (ligne de comptage non franchie par cet ID)",
+              CALCULATED, "VehicleTrackerCounter (membre 2)")
     speeds = sorted(r["speed_kmh"] for r in rows if r["speed_kmh"] is not None)
     if speeds:
         e.add("Vitesse estimée (médiane)", fmt_kmh(speeds[len(speeds) // 2], speed_mode),
               CALCULATED, f"SpeedEstimator (membre 3), {len(speeds)} mesures")
+    else:
+        e.add("Vitesse", "non disponible — " + speed_unavailable_reason(rows, cfg), CALCULATED,
+              "configuration de l'analyse + tracks.csv")
+    if two_wheeler:
+        from .two_wheelers import LABELS_FR, SOURCE
+        checks = ", ".join(c["observation"] for c in two_wheeler.get("checks", []))
+        verdict = two_wheeler.get("verdict")
+        e.add("Avis du modèle externe sur ce deux-roues",
+              f"{LABELS_FR.get(verdict, 'moins de 2 vérifications')} (vérifications : {checks or 'aucune'})",
+              OBSERVED, SOURCE)
+        e.limits.append("L'avis du modèle externe COCO n'est pas une vérité terrain ; il ne modifie ni "
+                        "la classe donnée par best.pt, ni le comptage.")
+    if len(classes) > 1:
+        e.limits.append("La classe change pendant le suivi : le modèle hésite entre plusieurs "
+                        "catégories pour ce véhicule (incertitude). Le comptage retient la classe de "
+                        "l'image du franchissement de la ligne.")
+    e.limits.append(MODEL_CLASSES_LIMIT)
     e.limits.append(CONFIDENCE_LIMIT)
     e.limits.append("Un changement d'ID par le suivi coupe la trajectoire en deux suivis distincts.")
     e.data_sources.append("tracks.csv")
+    return e
+
+
+ANALYSIS_TOPICS = ("comptage", "categories", "sens", "alertes", "vitesse", "calibration")
+
+
+def _json_dict(text):
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _fmt_counts(d):
+    return ", ".join(f"{k} : {v}" for k, v in sorted(d.items(), key=lambda kv: (-kv[1], str(kv[0])))) or "aucun"
+
+
+def explain_analysis(analysis, events, vehicles, topics=ANALYSIS_TOPICS, controlled_videos=()):
+    """Réponse factuelle sur une analyse enregistrée (tables analyses, vehicles,
+    events), pour les questions « combien… », « quelles catégories… »,
+    « quelles alertes… ». Rien n'est estimé : une valeur absente est signalée."""
+    from .scenes import NATURE_SIMULATION, event_nature
+    topics = set(topics) or set(ANALYSIS_TOPICS)
+    status_fr = {"completed": "terminée", "stopped": "arrêtée avant la fin", "error": "en erreur",
+                 "running": "en cours"}
+    db = "historique SQLite (analyses)"
+    e = Explanation(f"Analyse n° {analysis['id']} — {Path(analysis['video_path']).name}")
+    frames = analysis.get("frames_processed")
+    total_frames = analysis.get("frame_count")
+    status_text = status_fr.get(analysis.get("status"), analysis.get("status"))
+    if str(analysis.get("error_message") or "").startswith("Analyse interrompue"):
+        status_text = "interrompue (processus arrêté sans clôture ; historique conservé)"
+    e.add("Statut", status_text, OBSERVED, db)
+    e.add("Images traitées", f"{frames} / {total_frames}" if total_frames else frames, OBSERVED, db)
+    if analysis.get("status") in ("stopped", "running", "error"):
+        e.limits.append("L'analyse n'a pas traité toute la vidéo : les chiffres ne portent que sur "
+                        "la partie analysée.")
+    counter = "VehicleTrackerCounter (membre 2) — historique SQLite"
+    if "comptage" in topics:
+        e.add("Véhicules comptés (ligne de comptage)", analysis.get("total_count", 0), CALCULATED, counter)
+    if "comptage" in topics or "categories" in topics:
+        by_class = _json_dict(analysis.get("by_class_json"))
+        e.add("Comptés par catégorie", _fmt_counts(by_class), CALCULATED, counter)
+        if "bicycle" in by_class and BICYCLE_MODE_LIMIT not in e.limits:
+            e.limits.append(BICYCLE_MODE_LIMIT)
+        e.limits.append(CATEGORY_RULE)
+    if "comptage" in topics or "sens" in topics:
+        dirs = {DIRECTION_FR.get(k, k): v for k, v in _json_dict(analysis.get("by_direction_json")).items() if v}
+        e.add("Comptés par sens", _fmt_counts(dirs), CALCULATED, counter)
+    if "categories" in topics:
+        tracked = {}
+        for v in vehicles:
+            tracked[v["vehicle_class"]] = tracked.get(v["vehicle_class"], 0) + 1
+        source = "YOLO best.pt + ByteTrack — table vehicles"
+        if "bicycle" in tracked:
+            source += " ; « bicycle » : avis du modèle EXTERNE (mode vélo)"
+            if BICYCLE_MODE_LIMIT not in e.limits:
+                e.limits.append(BICYCLE_MODE_LIMIT)
+        e.add("Véhicules suivis par catégorie (comptés ou non)", f"{_fmt_counts(tracked)} "
+              f"({len(vehicles)} identifiants)", OBSERVED, source)
+        e.limits.append(MODEL_CLASSES_LIMIT)
+        e.limits.append("Un même véhicule peut recevoir plusieurs identifiants (suivi coupé) : le "
+                        "nombre d'identifiants dépasse le nombre réel de véhicules.")
+    if "comptage" in topics:
+        e.limits.append(COUNTING_RULE)
+    if "alertes" in topics:
+        by_type, natures = {}, {}
+        for ev in events:
+            label = EVENT_LABELS_FR.get(ev["event_type"], ev["event_type"])
+            by_type[label] = by_type.get(label, 0) + 1
+            n = event_nature(ev, analysis, controlled_videos)
+            natures[n] = natures.get(n, 0) + 1
+        e.add("Alertes enregistrées", f"{len(events)} ({_fmt_counts(by_type)})" if events else
+              "aucune alerte n'a été enregistrée pour cette analyse", CALCULATED,
+              "règles du système (violations.py) — table events")
+        if events:
+            e.add("Nature des alertes", _fmt_counts(natures), CALCULATED, "event_nature (scenes.py)")
+            for ev in events[:10]:
+                kmh = f", {ev['speed_kmh']:.0f} km/h" if ev.get("speed_kmh") is not None else ""
+                e.add(f"Alerte n° {ev['id']}", f"{EVENT_LABELS_FR.get(ev['event_type'], ev['event_type'])} — "
+                      f"ID {ev['track_id']} {ev.get('vehicle_class') or ''}, t = {ev['video_time_s']:.1f} s"
+                      f"{kmh} — {ev.get('review_status', 'à vérifier')}", OBSERVED, "table events")
+            if len(events) > 10:
+                e.add("Autres alertes", f"{len(events) - 10} (voir la page Infractions et événements)",
+                      OBSERVED, "table events")
+            if natures.get(NATURE_SIMULATION):
+                e.limits.append("Les alertes « Simulation » viennent d'un feu SIMULÉ : elles illustrent la "
+                                "règle et ne décrivent pas la vidéo.")
+        e.limits.append("Une alerte est une alerte POTENTIELLE, à vérifier par un humain, jamais une "
+                        "infraction constatée.")
+    if "vitesse" in topics or "calibration" in topics:
+        calib = analysis.get("calibration_status")
+        cal_fr = {"verified": "vérifiée (km/h calibrés)",
+                  "unverified": "approximative, NON vérifiée (km/h = estimations)"}.get(
+            calib, "absente : aucune vitesse en km/h")
+        e.add("Calibration de la scène", cal_fr, PARAMETER if calib == "verified" else ASSUMED,
+              "configuration de l'analyse")
+    if "vitesse" in topics:
+        measured = [v for v in vehicles if v.get("median_speed_kmh") is not None]
+        if measured:
+            med = sorted(v["median_speed_kmh"] for v in measured)
+            mode = speed_mode_of(analysis)
+            e.add("Véhicules avec une vitesse", f"{len(measured)} sur {len(vehicles)}", CALCULATED,
+                  "SpeedEstimator (membre 3) — table vehicles")
+            e.add("Vitesse médiane des véhicules (min → max)",
+                  f"{fmt_kmh(med[len(med) // 2], mode)} ({fmt_kmh(med[0], mode)} → {fmt_kmh(med[-1], mode)})",
+                  CALCULATED, "table vehicles")
+        else:
+            e.add("Véhicules avec une vitesse", "aucun (scène non calibrée, ou aucun véhicule mesuré dans "
+                  "la zone de mesure)", CALCULATED, "table vehicles")
+    light = analysis.get("light_mode")
+    if "alertes" in topics and light:
+        e.add("Feu de circulation", {"off": "non configuré", "hsv": "couleur lue dans la vidéo (HSV)",
+                                     "schedule": "SIMULÉ (cycle programmé)",
+                                     "manual": "saisi manuellement"}.get(light, light), PARAMETER,
+              "configuration de l'analyse")
+    e.data_sources.append(f"historique SQLite : analyse n° {analysis['id']} (tables analyses, vehicles, events)")
     return e
 
 

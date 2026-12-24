@@ -1,0 +1,14 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/autoroute_e63_tampere.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Echangeur de la route europeenne E63 a Tampere (Finlande), EXTRAIT 2,0-24,0 s du plan fixe initial (la video d'origine est un montage de plusieurs plans). Route de gauche : vehicules vers la camera ; route de droite : en eloignement. Panneaux 60 km/h visibles (zone de travaux). Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin). Ligne de comptage a y = 850 (vehicules plus grands, donc mieux detectes : 8 comptes contre 4 a y = 650, verifie en rejouant tracks.csv).",
+  "line_y": 850,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  }
+}
