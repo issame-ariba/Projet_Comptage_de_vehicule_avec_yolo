@@ -1,0 +1,21 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/feux_gaithersburg_md355.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Carrefour MD-355 / MD-124 a Gaithersburg (Maryland), camera fixe au coin. Feux bien visibles : lecture HSV reelle (ROI = feu de droite) ; rouge pendant presque toute la video, vert a ~64 s. Le trafic visible traverse surtout lateralement (vert pour la rue transversale). Aucune ligne d'arret identifiable pour l'approche controlee par ce feu : stop_line null, donc AUCUNE alerte feu rouge possible ici. Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 640,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "hsv",
+    "roi": [
+      1762,
+      392,
+      1779,
+      427
+    ]
+  },
+  "stop_line": null,
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  }
+}

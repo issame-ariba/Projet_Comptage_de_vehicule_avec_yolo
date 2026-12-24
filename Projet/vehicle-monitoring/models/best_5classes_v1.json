@@ -1,0 +1,43 @@
+{
+ "label": "5 classes, dataset v2 (essai du 24/12/2026, à valider)",
+ "classes": [
+  "bus",
+  "car",
+  "motorbike",
+  "truck",
+  "bicycle"
+ ],
+ "classes_note": "Modèle 5 classes (best_5classes_v1.pt) : bus, car, motorbike, truck, bicycle. Classe vélo apprise sur 207 boîtes seulement (COCO + vidéos) : vélos encore peu fiables.",
+ "sha256": "6a440ac7aa7fe6be618eb47402bc829f39f193c87ddf9213cb7b72cb27356929",
+ "base": "models/externe/yolo11n.pt (COCO, Ultralytics, AGPL-3.0)",
+ "training": {
+  "data": "data/dataset_v2/data.yaml (tools/preparer_dataset_v2.py construire)",
+  "epochs": 80,
+  "imgsz": 640,
+  "batch": 16,
+  "seed": 0,
+  "deterministic": true,
+  "ultralytics": "8.4.197",
+  "torch": "2.8.0+cu128",
+  "gpu": "RTX 4060 Laptop 8 Go",
+  "note": "arrêté à l'époque 41 (contrôle du disque) puis repris avec resume=True",
+  "run_dir": "C:/Projet_Comptage_de_vehicule_avec_yolo/runs/detect/runs/v2/yolo11n_5classes",
+  "val_metrics": {
+   "P": 0.705,
+   "R": 0.474,
+   "mAP50": 0.544,
+   "mAP50_95": 0.401
+  }
+ },
+ "test_v2": {
+  "images": 66,
+  "videos": 6,
+  "conf": 0.25,
+  "mAP50": 0.395,
+  "mAP50_95": 0.265,
+  "best_pt_mAP50": 0.09,
+  "best_pt_mAP50_95": 0.057,
+  "verite": "docs/verification_categories/verite_test_v2.json (revue visuelle par Claude, à vérifier par un humain)"
+ },
+ "licences_donnees": "Roboflow CC BY 4.0 ; COCO val2017 images sous licences Flickr BY, BY-SA, BY-NC, BY-NC-SA, sans restriction connue, US Gov (ND exclues) ; vidéos du projet (CC0, CC BY, CC BY-SA, domaine public). Des images NC : usage non commercial uniquement."
+}

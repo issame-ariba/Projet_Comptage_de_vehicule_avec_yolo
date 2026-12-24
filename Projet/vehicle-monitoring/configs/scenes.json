@@ -6,21 +6,24 @@
       "titre": "Parking (demo initiale)",
       "video": "videos/input/car-detection.mp4",
       "config": "config.demo.json",
-      "usage": "Non-regression : comptage, feu SIMULE. Calibration non verifiee : km/h estimes (~ est.) si la preference de l'interface est active, sinon masques."
+      "usage": "Non-regression : comptage, feu SIMULE. Calibration non verifiee : km/h estimes (~ est.) si la preference de l'interface est active, sinon masques.",
+      "categorie": "Parking (demo)"
     },
     {
       "id": "parking_vitesses",
       "titre": "Parking - vitesse par vehicule",
       "video": "videos/input/car-detection.mp4",
       "config": "configs/parking_vitesses.json",
-      "usage": "Vitesse estimee par vehicule (*), statut, limite DEMO 10 km/h, alertes indicatives."
+      "usage": "Vitesse estimee par vehicule (*), statut, limite DEMO 10 km/h, alertes indicatives.",
+      "categorie": "Parking (demo)"
     },
     {
       "id": "autoroute_a40",
       "titre": "Autoroute A40 - vitesses",
       "video": "videos/input/autoroute_a40_dortmund.webm",
       "config": "configs/autoroute_a40.json",
-      "usage": "Vitesse individuelle (*), limite DEMO 100 km/h, depassement indicatif, comptage 2 sens."
+      "usage": "Vitesse individuelle (*), limite DEMO 100 km/h, depassement indicatif, comptage 2 sens.",
+      "categorie": "Autoroute"
     },
     {
       "id": "autoroute_a40_inverse",
@@ -28,35 +31,120 @@
       "video": "videos/input/autoroute_a40_dortmund_inverse.mp4",
       "config": "configs/autoroute_a40.json",
       "usage": "Video A40 lue a l'envers (tools/inverser_video.py) : contresens provoque, PAS une infraction filmee.",
-      "controlee": true
+      "controlee": true,
+      "categorie": "Sequence controlee"
     },
     {
       "id": "feu_gau",
       "titre": "Feu Gau-Bischofsheim (jaune puis rouge)",
       "video": "videos/input/feu_gau_bischofsheim.webm",
       "config": "configs/feu_gau_bischofsheim.json",
-      "usage": "Lecture HSV reelle du feu (jaune puis rouge), ligne d'arret ; aucun franchissement au rouge observe."
+      "usage": "Lecture HSV reelle du feu (jaune puis rouge), ligne d'arret ; aucun franchissement au rouge observe.",
+      "categorie": "Feux de circulation"
     },
     {
       "id": "feu_shanghai",
       "titre": "Feu Shanghai (rouge puis vert)",
       "video": "videos/input/feu_shanghai.webm",
       "config": "configs/feu_shanghai.json",
-      "usage": "Lecture HSV reelle (rouge puis vert) ; camera a la main : etat inconnu quand le feu sort de la ROI."
+      "usage": "Lecture HSV reelle (rouge puis vert) ; camera a la main : etat inconnu quand le feu sort de la ROI.",
+      "categorie": "Feux de circulation"
     },
     {
       "id": "rue_munich",
       "titre": "Rue a Munich (suivi, comptage)",
       "video": "videos/input/rue_munich_sendling.webm",
       "config": "configs/rue_munich_sendling.json",
-      "usage": "Detection multi-categories, suivi, comptage ; camera a la main : comptage indicatif."
+      "usage": "Detection multi-categories, suivi, comptage ; camera a la main : comptage indicatif.",
+      "categorie": "Rue urbaine"
     },
     {
       "id": "trafic_dense_cuttack",
       "titre": "Trafic dense Cuttack (cas d'echec)",
       "video": "videos/input/trafic_dense_cuttack.webm",
       "config": "configs/trafic_dense_cuttack.json",
-      "usage": "Congestion NON validee : le modele ne detecte qu'une petite partie des vehicules de cette scene."
+      "usage": "Congestion NON validee : le modele ne detecte qu'une petite partie des vehicules de cette scene.",
+      "categorie": "Trafic dense"
+    },
+    {
+      "id": "nouv_autoroute_e18_ramsum",
+      "titre": "Nouvelle - Autoroute E18 Ramsum (Norvege)",
+      "video": "videos/input/nouvelles/autoroute_e18_ramsum.mp4",
+      "config": "configs/nouv_autoroute_e18_ramsum.json",
+      "usage": "Voitures et camions, 2 chaussees ; calibration APPROXIMATIVE chaussee de gauche : km/h estimes (~ est.), limite DEMO 110.",
+      "categorie": "Autoroute"
+    },
+    {
+      "id": "nouv_autoroute_e63_tampere",
+      "titre": "Nouvelle - Autoroute E63 Tampere (Finlande)",
+      "video": "videos/input/nouvelles/autoroute_e63_tampere.mp4",
+      "config": "configs/nouv_autoroute_e63_tampere.json",
+      "usage": "Echangeur, voitures et camions, extrait 22 s du plan fixe ; pas de calibration (km/h non affiches).",
+      "categorie": "Autoroute"
+    },
+    {
+      "id": "nouv_feux_gaithersburg_md355",
+      "titre": "Nouvelle - Feux Gaithersburg MD-355 (USA)",
+      "video": "videos/input/nouvelles/feux_gaithersburg_md355.mp4",
+      "config": "configs/nouv_feux_gaithersburg_md355.json",
+      "usage": "Lecture HSV reelle du feu (rouge puis vert vers 64 s) ; pas de ligne d'arret : aucune alerte feu rouge.",
+      "categorie": "Feux de circulation"
+    },
+    {
+      "id": "nouv_intersection_montreal_pie_ix",
+      "titre": "Nouvelle - Intersection Pie-IX/Sherbrooke (Montreal)",
+      "video": "videos/input/nouvelles/intersection_montreal_pie_ix.mp4",
+      "config": "configs/nouv_intersection_montreal_pie_ix.json",
+      "usage": "Trafic lateral, bus ; camera a main levee : comptage indicatif ; cyclistes affiches 'motorbike' (pas de classe velo dans best.pt) ; pas de calibration.",
+      "categorie": "Intersection urbaine"
+    },
+    {
+      "id": "nouv_intersection_tioumen",
+      "titre": "Nouvelle - Intersection Tioumen (Russie)",
+      "video": "videos/input/nouvelles/intersection_tioumen.mp4",
+      "config": "configs/nouv_intersection_tioumen.json",
+      "usage": "Carrefour urbain en hiver, camera a la main ; un cycliste affiche 'motorbike' (pas de classe velo) ; pas de calibration.",
+      "categorie": "Intersection urbaine"
+    },
+    {
+      "id": "nouv_rond_point_la_crosse",
+      "titre": "Nouvelle - Rond-point La Crosse (drone)",
+      "video": "videos/input/nouvelles/rond_point_la_crosse.mp4",
+      "config": "configs/nouv_rond_point_la_crosse.json",
+      "usage": "Vue de drone, vehicules tres petits : limite du modele ; pas de calibration.",
+      "categorie": "Rond-point"
+    },
+    {
+      "id": "nouv_trafic_dense_e18_lysaker",
+      "titre": "Nouvelle - Trafic dense E18 Lysaker (Norvege)",
+      "video": "videos/input/nouvelles/trafic_dense_e18_lysaker.mp4",
+      "config": "configs/nouv_trafic_dense_e18_lysaker.json",
+      "usage": "2 x 3 voies chargees, bus, camions, moto ; pas de calibration.",
+      "categorie": "Trafic dense"
+    },
+    {
+      "id": "nouv_multi_categories_san_francisco",
+      "titre": "Nouvelle - Multi-categories Market Street (San Francisco)",
+      "video": "videos/input/nouvelles/multi_categories_san_francisco.mp4",
+      "config": "configs/nouv_multi_categories_san_francisco.json",
+      "usage": "Voitures, taxis, bus/trolleybus, camionnettes, velos (velo affiche 'motorbike' : pas de classe velo dans best.pt) ; pas de calibration.",
+      "categorie": "Multi-categories"
+    },
+    {
+      "id": "infra_contresens_jiangsu_s238",
+      "titre": "Infraction ? - Pont de Yongli S238 (Jiangsu), camera de trafic",
+      "video": "videos/input/nouvelles/infractions/contresens_jiangsu_s238.webm",
+      "config": "configs/infra_contresens_jiangsu_s238.json",
+      "usage": "Camera fixe reelle, 3 voies a sens verifie. Le contresens annonce par le titre n'est PAS visible dans la video : temoin SANS infraction (0 alerte contresens attendue).",
+      "categorie": "Contresens (temoin reel)"
+    },
+    {
+      "id": "infra_feu_chantier_ottawa",
+      "titre": "Infraction ? - Feu de chantier Colonel By Drive (Ottawa)",
+      "video": "videos/input/nouvelles/infractions/feu_chantier_colonel_by_ottawa.webm",
+      "config": "configs/infra_feu_chantier_ottawa.json",
+      "usage": "Feu rouge reel, voiture arretee au rouge (aucune alerte attendue). Camera a la main avec zoom : lecture du feu non fiable (ROI fixe), resultat non probant.",
+      "categorie": "Feu rouge (temoin reel, limite)"
     }
   ]
 }

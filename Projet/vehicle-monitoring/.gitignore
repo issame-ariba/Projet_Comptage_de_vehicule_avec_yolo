@@ -1,5 +1,7 @@
 dataset/
 models/*.pt
+# modèle EXTERNE pré-entraîné (COCO), téléchargé localement : voir README
+models/externe/
 videos/
 __pycache__/
 *.cache

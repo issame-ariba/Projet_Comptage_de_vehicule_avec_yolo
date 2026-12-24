@@ -284,3 +284,52 @@ def test_tableau_de_bord_kpis(app):
     assert app.dash_alerts[0].get() != "—"
     assert app.dash_speed_mean[0].get().startswith("~")          # estimation marquée
     assert len(app.recent_tree.get_children()) == 1
+
+
+def test_note_des_classes_du_modele_visible_dans_l_onglet_categories(app):
+    """Constaté au parcours réel du 24/12/2026 : la note « Classes du modèle de
+    l'équipe… » était coupée sous le tableau des catégories. Elle doit rester
+    entièrement visible dans l'onglet, même avec une fenêtre de hauteur moyenne."""
+    from src.interface import MODEL_CLASSES_NOTE
+    note = app.model_note
+    assert note.cget("text") == MODEL_CLASSES_NOTE
+    tab = note.master
+    slaves = tab.pack_slaves()
+    assert slaves.index(note) < slaves.index(app.class_tree.master)   # réservée avant le tableau
+    assert note.pack_info()["side"] == "bottom"
+    app.deiconify()
+    app.geometry("1600x860+0+0")
+    app.show_page("supervision")
+    app.side_tabs.select(tab)
+    for _ in range(20):
+        app.update()
+    assert note.winfo_ismapped()
+    assert note.winfo_y() + note.winfo_height() <= tab.winfo_height()
+
+
+def test_tableau_des_vehicules_reste_visible_avec_les_notes_de_vitesse(app):
+    """Constaté au parcours réel du 24/12/2026 (E18, fenêtre 1920x1010) : la
+    ligne « Limite » et une note des colonnes occupaient 228 px des 259 px de
+    l'onglet « Véhicules et vitesses » : le tableau n'était plus visible.
+    Les notes (limite DEMO + source longue réelle de l'E18) doivent laisser au
+    tableau au moins 120 px de ces 259 px (hauteur mesurée en usage réel ; la
+    fenêtre masquée des tests a un panneau plus petit, d'où la mesure des
+    hauteurs demandées plutôt que de la position)."""
+    from src.interface import speed_limit_text
+    app.deiconify()
+    app.show_page("supervision")
+    app.speed_note.set("Calibration NON vérifiée : valeurs marquées * (et « ~ … est. » sur la vidéo) "
+                       "= estimations NON validées, pas des vitesses mesurées.")
+    app.limit_note.set(speed_limit_text({
+        "limit_kmh": 110, "margin_kmh": 10, "demo": True, "calibrated": True,
+        "source": "valeur usuelle des autoroutes norvegiennes ; aucun panneau visible dans la video",
+        "calibration_verified": False}))
+    tab = app.vehicle_tree.master.master
+    app.side_tabs.select(tab)
+    for _ in range(20):
+        app.update()
+    slaves = tab.pack_slaves()
+    notes = slaves[:slaves.index(app.vehicle_tree.master)]
+    assert len(notes) == 2                                  # note vitesse + ligne limite
+    used = sum(w.winfo_reqheight() for w in notes) + 8      # + marge intérieure
+    assert 259 - used >= 120, used

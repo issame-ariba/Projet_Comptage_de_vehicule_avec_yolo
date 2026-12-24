@@ -10,6 +10,7 @@ Tables :
 - events   : alertes potentielles et événements (feu rouge, vitesse, congestion).
 """
 import json
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +60,31 @@ CREATE INDEX IF NOT EXISTS ix_events_analysis ON events(analysis_id, event_type)
 
 REVIEW_STATUSES = ("à vérifier", "confirmé", "rejeté")
 
+ORPHAN_MESSAGE = ("Analyse interrompue : le processus qui la réalisait s'est arrêté sans la "
+                  "clôturer (arrêt forcé, plantage ou disque plein). Statut corrigé le {now} ; "
+                  "les données enregistrées jusqu'à l'image {frames} sont conservées.")
+
+
+def _process_signature(pid=None):
+    """« pid:heure de création » du processus, pour reconnaître le propriétaire
+    d'une analyse même si Windows réattribue plus tard le même PID."""
+    import psutil
+    pid = os.getpid() if pid is None else pid
+    return f"{pid}:{psutil.Process(pid).create_time():.3f}"
+
+
+def _owner_alive(owner):
+    """Vrai si le processus noté dans `owner` existe toujours (même PID et même
+    heure de création). Une valeur absente (anciennes versions) compte comme morte."""
+    if not owner:
+        return False
+    import psutil
+    try:
+        pid = int(str(owner).split(":", 1)[0])
+        return _process_signature(pid) == owner
+    except (ValueError, psutil.Error):
+        return False
+
 
 def _now():
     return datetime.now().isoformat(timespec="seconds")
@@ -75,7 +101,32 @@ class Database:
         if self.path != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(analyses)")}
+        if "owner_process" not in cols:            # base créée par une version antérieure
+            self.conn.execute("ALTER TABLE analyses ADD COLUMN owner_process TEXT")
         self.conn.commit()
+        self.closed_orphans = self.close_orphan_analyses()
+
+    def close_orphan_analyses(self):
+        """Clôt les analyses restées « running » alors que leur processus n'existe
+        plus (sinon elles restent affichées « en cours » pour toujours). Rien n'est
+        supprimé : statut « error » et message explicatif. Les analyses d'un
+        processus vivant (y compris celui-ci) ne sont pas touchées."""
+        closed = []
+        for row in self.conn.execute(
+                "SELECT id, owner_process, frames_processed FROM analyses "
+                "WHERE status='running'").fetchall():
+            if _owner_alive(row["owner_process"]):
+                continue
+            self.conn.execute(
+                "UPDATE analyses SET status='error', error_message=? "
+                "WHERE id=? AND status='running'",
+                (ORPHAN_MESSAGE.format(now=_now(), frames=row["frames_processed"] or 0),
+                 row["id"]))
+            closed.append(row["id"])
+        if closed:
+            self.conn.commit()
+        return closed
 
     # ---------- analyses ----------
     def create_analysis(self, video_path, fps=None, frame_count=None, width=None, height=None,
@@ -83,13 +134,14 @@ class Database:
                         calibration_status=None, light_mode=None):
         cur = self.conn.execute(
             """INSERT INTO analyses (video_path, started_at, fps, frame_count, width, height,
-               model_path, model_classes_json, config_json, calibration_status, light_mode)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+               model_path, model_classes_json, config_json, calibration_status, light_mode,
+               owner_process)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (str(video_path), _now(), fps, frame_count, width, height,
              None if model_path is None else str(model_path),
              json.dumps(model_classes, ensure_ascii=False) if model_classes is not None else None,
              json.dumps(config, ensure_ascii=False) if config is not None else None,
-             calibration_status, light_mode))
+             calibration_status, light_mode, _process_signature()))
         self.conn.commit()
         return cur.lastrowid
 

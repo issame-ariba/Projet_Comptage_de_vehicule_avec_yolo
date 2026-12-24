@@ -68,6 +68,11 @@ class VehicleAggregator:
                 d["counted"], d["counted_time_s"] = True, v["timestamp"]
                 d["counted_class"], d["counted_direction"] = v["class"], v.get("direction")
 
+    def class_counts(self, track_id):
+        """Nombre d'images par classe de best.pt pour cet ID (décision sur plusieurs images)."""
+        d = self._data.get(track_id)
+        return dict(d["classes"]) if d else {}
+
     def get(self, track_id):
         return self._row(self._data[track_id]) if track_id in self._data else None
 

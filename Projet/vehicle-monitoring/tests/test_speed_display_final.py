@@ -32,6 +32,31 @@ def test_speed_display_sans_quadrilatere():
     assert SpeedDisplay(None).update(1, None, (0, 0), 0.0) == ("calcul", None)
 
 
+def test_derniere_mesure_conservee_a_la_sortie_de_zone():
+    d = SpeedDisplay(QUAD)
+    assert d.update(1, 98.0, (100, 100), 1.0) == ("mesure", 98.0)
+    # sorti de la zone après une mesure : dernière valeur lissée, marquée
+    assert d.update(1, None, (100, 260), 1.1) == ("derniere", 98.0)
+    assert d.update(1, None, (100, 300), 2.5) == ("derniere", 98.0)
+    # jamais mesuré : toujours « hors zone », aucune valeur inventée
+    assert d.update(2, None, (100, 260), 1.1) == ("hors_zone", None)
+    # perte de mesure DANS la zone : on oublie la valeur précédente
+    d.update(3, 80.0, (100, 100), 1.0)
+    assert d.update(3, None, (100, 100), 1.1) == ("calcul", None)
+    assert d.update(3, None, (100, 260), 1.2) == ("hors_zone", None)
+    d.forget([1])
+    assert set(d._last) == {1}
+    d.forget([])
+    assert d._last == {} and d._shown == {}
+
+
+def test_etiquette_derniere_mesure():
+    v = {"speed_kmh": None, "speed_smoothed_kmh": None, "speed_display": ("derniere", 98.0)}
+    assert speed_label(v, True, True, True) == ("98 km/h (derniere mesure)", "normale")
+    assert speed_label(v, True, True, False)[0] == "~98 km/h est. (derniere mesure)"
+    assert speed_label(v, True, False, False) == ("vitesse masquee", "n/d")
+
+
 def test_etiquette_etats_et_mode_masque():
     base = {"speed_kmh": 90.0, "speed_smoothed_kmh": 90.0}
     assert speed_label({**base, "speed_display": ("calcul", None)}, True, True, False) == (

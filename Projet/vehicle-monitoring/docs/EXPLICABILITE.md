@@ -44,6 +44,40 @@ n'est jamais reconstituée.
   modèle, **pas une explication** de la raison pour laquelle il a reconnu la
   classe.
 
+Ajouts du 24/12/2026 :
+
+- **Vitesse indisponible.** Le suivi d'un ID dit **pourquoi** il n'a pas de
+  km/h (`speed_unavailable_reason`) :
+  - scène non calibrée ;
+  - point au sol jamais entré dans la zone de mesure ;
+  - moins de 0,5 s dans la zone ;
+  - pas de valeur fournie par l'estimateur.
+- **Incertitude de classe.** Un changement de classe sur un même ID est signalé
+  comme une hésitation du modèle. La limite des 4 classes de `best.pt` (pas de
+  classe vélo) est rappelée.
+- **Deux-roues.** Quand la vérification par le modèle externe est active
+  (`src/two_wheelers.py`), son avis est ajouté au suivi, présenté comme
+  l'avis d'un **modèle externe COCO** et pas comme celui du modèle de l'équipe :
+  vélo probable, moto confirmée ou non confirmé, avec la liste des
+  vérifications.
+- **Bilan d'une analyse** (`explain_analysis`) : comptages, catégories, alertes
+  et leur nature, calibration. Il sert à l'assistant pour les questions sur
+  les résultats.
+
+  Il rappelle la **règle de catégorie** : une seule catégorie par véhicule
+  (celle du franchissement de la ligne, figée ; avant le comptage, la classe
+  la plus fréquente), identique dans la vidéo, la base, les alertes et les
+  exports. Les classes image par image restent dans `tracks.csv`. Si le mode
+  « vélos comptés à part » a produit une catégorie `bicycle`, le bilan
+  l'attribue au **modèle externe**, et non à `best.pt` (qui n'a que 4 classes).
+
+- **Franchissement écarté comme double** (24/12/2026) : si la garde
+  anti-double comptage (`src/count_guard.py`) a écarté le franchissement d'un
+  ID, l'explication du suivi l'indique, par exemple « NON compté :
+  franchissement à l'image 895 écarté comme double de l'ID 436 (R1 boîte géante
+  éphémère) ». Elle cite la source, lue dans
+  `quality.json` (`suppressed_double_counts`).
+
 L'algorithme de détection du membre 1 (`src/detection.py`) n'est pas modifié.
 
 ## Alertes

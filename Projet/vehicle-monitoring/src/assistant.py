@@ -6,7 +6,11 @@ ID 7 a-t-il reçu une alerte ? ») :
    mis en forme par ``src.explainability`` — jamais par un modèle de langage ;
 2. les RÈGLES et procédures sont recherchées dans les documents indexés (RAG),
    avec citations ; elles expliquent la règle, pas les circonstances.
-Sans référence à un véhicule ou un événement, la question part au RAG seul.
+Pour une question sur les RÉSULTATS d'une analyse (« Combien de véhicules ont
+été comptés ? », « Quelles catégories ? », « Quelles alertes ? ») : réponse
+factuelle tirée de la base (``explainability.explain_analysis``), sans modèle
+de langage ; les règles liées (alertes, vitesse) sont citées depuis le RAG.
+Sinon, la question part au RAG seul.
 """
 import re
 from dataclasses import dataclass, field
@@ -25,6 +29,36 @@ RULE_QUERIES = {
 _VEHICLE_RE = re.compile(r"(?:\bid|v[ée]hicule|voiture|camion|bus|moto|#)\s*(?:n\s*[°o]\s*|num[ée]ro\s*)?"
                          r"(?:id\s*)?#?\s*(\d+)", re.IGNORECASE)
 _EVENT_RE = re.compile(r"[ée]v[ée]nement\s*(?:n\s*[°o]\s*|num[ée]ro\s*)?#?\s*(\d+)", re.IGNORECASE)
+TOPIC_TERMS = {
+    "comptage": ("combien", "nombre", "compt", "total"),
+    "categories": ("categor", "classe", "type de vehicule", "types de vehicule", "quels vehicules",
+                   "bus", "camion", "voiture", "moto", "velo"),
+    "sens": (" sens", "direction"),
+    "alertes": ("alerte", "infraction", "evenement", "exces", "contresens", "feu rouge", "violation"),
+    "vitesse": ("vitesse", "km/h"),
+    "calibration": ("calibr",),
+}
+SUMMARY_TERMS = ("resume", "bilan", "synthese")
+DATA_MARKERS = ("combien", "nombre", "liste", "resume", "bilan", "synthese", "analyse",
+                "scene", "video", "detect", "genere", "enregistr", "comptes", "comptee", "y a-t-il", "y a t il",
+                "ya t il", "observ")
+# « quel(le)s » ne désigne des données que si la question ne porte pas sur une règle
+RULE_MARKERS = ("regle", "comment", "pourquoi", "definition", "signifie", "qu'est", "fonctionne",
+                "seuil", "parametre", "principe")
+
+
+def analysis_topics(question):
+    """Thèmes d'une question sur les résultats d'une analyse ; () si la question
+    ne porte pas sur des données (question de règle ou de fonctionnement)."""
+    q = " " + rag.fold(question or "") + " "
+    asks_rule = any(m in q for m in RULE_MARKERS)
+    if not (any(m in q for m in DATA_MARKERS) or (" quel" in q and not asks_rule)):
+        return ()
+    if any(t in q for t in SUMMARY_TERMS):
+        return xai.ANALYSIS_TOPICS
+    return tuple(t for t, words in TOPIC_TERMS.items() if any(w in q for w in words))
+
+
 _ANALYSIS_RE = re.compile(r"analyse\s*(?:n\s*[°o]\s*|num[ée]ro\s*)?#?\s*(\d+)", re.IGNORECASE)
 
 
@@ -117,7 +151,10 @@ def ask(question, db=None, index=None, generator=None, analysis_id=None):
             if vehicles or refs["vehicle"] in tracks:
                 reply.facts_note = (f"Le {what} a été suivi dans l'analyse n° {analysis['id']}, mais "
                                     "AUCUNE alerte ni aucun événement ne lui est associé.")
-                summary = xai.track_summary(tracks.get(refs["vehicle"], []), xai.speed_mode_of(analysis))
+                summary = xai.track_summary(tracks.get(refs["vehicle"], []), xai.speed_mode_of(analysis),
+                                           xai.analysis_config(analysis),
+                                           xai.two_wheeler_info(analysis, refs["vehicle"]),
+                                           xai.suppressed_count_info(analysis, refs["vehicle"]))
                 if summary is not None:
                     reply.facts.append(summary)
             else:
@@ -130,6 +167,8 @@ def ask(question, db=None, index=None, generator=None, analysis_id=None):
                 event_types.add(e["event_type"])
     elif refs["event"] is not None or refs["vehicle"] is not None:
         reply.facts_note = "Historique indisponible : aucun fait ne peut être affiché."
+    elif analysis_topics(question):
+        return _ask_analysis(question, refs, reply, db, index, generator, analysis_id)
 
     targeted = refs["event"] is not None or refs["vehicle"] is not None
     if targeted and not event_types:
@@ -146,5 +185,47 @@ def ask(question, db=None, index=None, generator=None, analysis_id=None):
     else:
         query = question
     reply.documents = rag.answer(query, index, generator)
+    reply.documents.question = question
+    return reply
+
+
+def _ask_analysis(question, refs, reply, db, index, generator, analysis_id):
+    """Question sur les résultats d'une analyse : faits de la base, puis règles liées."""
+    topics = analysis_topics(question)
+    if db is None:
+        reply.facts_note = "Historique indisponible : aucun résultat d'analyse ne peut être donné."
+        return reply
+    aid = refs["analysis"] if refs["analysis"] is not None else analysis_id
+    if aid is None:
+        analyses = db.list_analyses()
+        if not analyses:
+            reply.facts_note = ("Aucune analyse n'est enregistrée dans l'historique : je ne peux pas "
+                                "répondre (lancez d'abord une analyse).")
+            return reply
+        aid = analyses[0]["id"]
+    analysis = db.get_analysis(aid)
+    if analysis is None:
+        reply.facts_note = f"Aucune analyse n° {aid} dans l'historique."
+        return reply
+    from .scenes import SceneCatalogError, load_scenes
+    try:
+        controlled = [sc.video for sc in load_scenes() if sc.controlled]
+    except (SceneCatalogError, OSError, ValueError):   # catalogue illisible : aucune scène contrôlée
+        controlled = []
+    reply.facts.append(xai.explain_analysis(analysis, db.list_events(analysis_id=aid),
+                                            db.list_vehicles(aid), topics, controlled))
+    rules = [t for t in ("alertes", "vitesse", "calibration") if t in topics]
+    if not rules:
+        reply.documents_note = ("Réponse tirée des données réelles de l'analyse (aucun document "
+                                "nécessaire).")
+        return reply
+    if index is None:
+        reply.documents_note = ("Index documentaire non construit : les règles liées ne sont pas citées "
+                                "(bouton « Construire l'index » ou python -m src.rag build).")
+        return reply
+    extra = {"alertes": "règles des alertes feu rouge excès de vitesse contresens congestion alerte potentielle",
+             "vitesse": "estimation de la vitesse calibration zone de mesure km/h",
+             "calibration": "calibration vérifiée non vérifiée homographie points image largeur longueur"}
+    reply.documents = rag.answer(question + " " + " ".join(extra[t] for t in rules), index, generator)
     reply.documents.question = question
     return reply

@@ -77,6 +77,29 @@ Par défaut, la recherche porte sur la dernière analyse, ou sur celle choisie
 dans l'onglet. Un véhicule sans événement, ou inconnu, est signalé comme tel :
 dans ce cas, aucune règle n'est recherchée.
 
+## Questions sur les résultats d'une analyse (ajout du 24/12/2026)
+
+Exemples : « Combien de véhicules ont été comptés ? », « Quelles catégories
+ont été détectées ? », « Quelles alertes ont été générées ? », « Y a-t-il eu
+des excès de vitesse ? », « Fais le bilan de la scène ».
+
+- **Réponse factuelle.** Elle est lue dans la base de l'analyse choisie dans
+  l'onglet, ou de la plus récente (`explainability.explain_analysis`) :
+  - total compté, comptés par catégorie et par sens ;
+  - véhicules suivis par catégorie ;
+  - alertes, avec leur **nature** (Détection, Estimation, Simulation, Séquence
+    contrôlée) ;
+  - calibration et mode du feu.
+- **Sources.** Chaque ligne cite sa source : table SQLite, module.
+- **Rôle du LLM.** Aucun modèle de langage ne produit ces chiffres.
+- **Règles liées.** Pour les alertes, la vitesse et la calibration, les règles
+  correspondantes sont ensuite citées depuis les documents (RAG).
+- **Données absentes.** Le cas est dit explicitement : « Aucune analyse n'est
+  enregistrée », « Aucune analyse n° 999 ».
+- **Questions de règle ou de fonctionnement** (« Quelle est la règle du feu
+  rouge ? », « Comment fonctionne le comptage ? ») : elles restent purement
+  documentaires (`assistant.analysis_topics`).
+
 ## Configuration (`config.json`, section `rag`)
 
 | Clé | Rôle | Défaut |

@@ -10,7 +10,9 @@
     "calibration_status": "unverified",
     "limit_kmh": 10.0,
     "margin_kmh": 2.0,
-    "min_consecutive": 5
+    "min_consecutive": 5,
+    "demo_limit": true,
+    "limit_source": "reglage de demonstration (parking, aucun panneau dans la video)"
   },
   "traffic_light": {
     "mode": "schedule",

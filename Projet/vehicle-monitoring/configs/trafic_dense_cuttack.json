@@ -9,5 +9,6 @@
     "slow_speed_kmh": 10.0,
     "min_duration_s": 5.0,
     "zone": [[330, 445], [570, 440], [1010, 560], [1080, 560], [1080, 606], [350, 606]]
-  }
+  },
+  "two_wheeler_check": {"enabled": true}
 }

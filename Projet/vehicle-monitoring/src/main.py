@@ -32,12 +32,13 @@ import cv2  # noqa: E402
 
 from config import ConfigError, load_config, resolve_path  # noqa: E402
 
+from .categories import counted_by_class, resolve_category  # noqa: E402
 from .congestion import CongestionEstimator, CongestionMonitor, CongestionZone  # noqa: E402
+from .count_guard import GuardedTrackerCounter  # noqa: E402
 from .database import Database  # noqa: E402
 from .pipeline import FIELDS as PIPELINE_FIELDS  # noqa: E402
 from .speed_estimation import SpeedEstimator, SpeedLimitChecker  # noqa: E402
 from .statistics import VehicleAggregator  # noqa: E402
-from .tracking_count import VehicleTrackerCounter  # noqa: E402
 from .traffic_light import STATE_COLORS, STATE_LABELS_FR, build_traffic_light  # noqa: E402
 from .video_loader import read_frames, video_info  # noqa: E402
 from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT,  # noqa: E402
@@ -48,6 +49,8 @@ from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT,  # noqa: E402
 # calibration_status : "verified", "unverified" ou "absente" (qualifie speed_kmh)
 # speed_kmh : valeur BRUTE du membre 3 ; speed_smoothed_kmh : médiane glissante
 # (membre 4, speed.smoothing_window) utilisée pour la limite et l'affichage.
+# mentions de la vérification des deux-roues (modèle externe) dans la vidéo
+TWO_WHEELER_TAGS = {"velo probable": "velo?", "moto confirmee": "moto ok"}
 TRACKS_FIELDS = PIPELINE_FIELDS + ["light_state", "calibration_status", "speed_smoothed_kmh"]
 DISCLAIMER = "Alertes potentielles - verification humaine requise"
 
@@ -212,8 +215,13 @@ class AnalysisSession:
     l'interface) ; la vidéo enregistrée garde toujours toutes les annotations.
     Peut être modifié pendant l'analyse (lu à chaque image)."""
 
-    def __init__(self, video_path, config, detector=None, db_path=None, output_dir=None):
+    def __init__(self, video_path, config, detector=None, db_path=None, output_dir=None,
+                 two_wheeler_check=None):
         self.video_path = Path(video_path)
+        # vérification des deux-roues par un modèle externe (src/two_wheelers.py) ;
+        # None : construite d'après config["two_wheeler_check"] (tests : objet injecté)
+        self.two_wheeler_check = two_wheeler_check
+        self.two_wheeler_status = None
         self.cfg = config
         self.detector = detector
         self.db_path = db_path or resolve_path(config["output"]["db_path"])
@@ -284,7 +292,8 @@ class AnalysisSession:
                                      cfg["speed"]["min_consecutive"])
                    if speed and alert_mode in (SPEED_ALERTS_VERIFIED, SPEED_ALERTS_INDICATIVE)
                    else None)
-        tracker = VehicleTrackerCounter(line_y=int(cfg["line_y"]))
+        # compteur du membre 2 (inchangé) + garde anti-double comptage (src/count_guard.py)
+        tracker = GuardedTrackerCounter(line_y=int(cfg["line_y"]))
         stop_line = None
         if cfg.get("stop_line"):
             s = cfg["stop_line"]
@@ -314,6 +323,38 @@ class AnalysisSession:
             cong_cfg["slow_speed_kmh"], cong_cfg["min_duration_s"])
         zone = CongestionZone(cong_cfg["zone"]) if cong_cfg.get("zone") else None
         aggregator = VehicleAggregator()
+        two_wheelers = self.two_wheeler_check
+        if two_wheelers is None:
+            from .two_wheelers import build_check
+            two_wheelers, self.two_wheeler_status = build_check(cfg.get("two_wheeler_check"), PROJECT_ROOT)
+        else:
+            self.two_wheeler_status = "active (vérification fournie)"
+        # mode explicite « vélos comptés à part » : seulement si le modèle externe tourne
+        bicycle_mode = bool((cfg.get("two_wheeler_check") or {}).get("count_bicycles_separately")) \
+            and two_wheelers is not None
+        self.bicycle_mode = bicycle_mode
+
+        shown_category = {}
+
+        def category_of(track_id):
+            row = aggregator.get(track_id)
+            base = row["vehicle_class"] if row else None
+            if row and not row["counted"]:
+                # avant le comptage : classe la plus fréquente, avec hystérésis (en cas
+                # d'égalité, la catégorie déjà affichée est gardée : pas de scintillement)
+                counts, cur = aggregator.class_counts(track_id), shown_category.get(track_id)
+                if cur in counts and counts[cur] >= counts.get(base, 0):
+                    base = cur
+                shown_category[track_id] = base
+            verdict = two_wheelers.verdict(track_id) if two_wheelers is not None else None
+            return resolve_category(base, verdict, bicycle_mode)
+
+        def final_summary():
+            summary = tracker.get_summary()
+            if bicycle_mode:
+                summary = {**summary, "by_class": counted_by_class(
+                    summary["by_class"], {t: category_of(t) for t in tracker.counted_ids})}
+            return summary
 
         db = Database(self.db_path)
         self.analysis_id = db.create_analysis(
@@ -372,6 +413,18 @@ class AnalysisSession:
                         alert = checker.update(v["id"], smooth, time_s)
                         if alert:
                             speed_alerts.append(alert)
+                if two_wheelers is not None:
+                    # mention du modèle externe ; la classe de best.pt n'est pas modifiée
+                    two_wheelers.update(vehicles, raw, index)
+                    for v in vehicles:
+                        v["two_wheeler"] = two_wheelers.verdict(v["id"])
+                # catégorie unique (src/categories.py) : celle du comptage, figée, ou
+                # la plus fréquente avant le comptage ; la classe brute de l'image
+                # reste dans tracks.csv. Alertes, vidéo, tableau et base l'utilisent.
+                aggregator.update(vehicles, counted_now)
+                for v in vehicles:
+                    v["detected_class"] = v["class"]
+                    v["class"] = category_of(v["id"])
                 by_id = {v["id"]: v for v in vehicles}
                 light = self.traffic_light.update(raw, index, time_s) if self.traffic_light else None
 
@@ -394,7 +447,6 @@ class AnalysisSession:
                                          time_s)
                 if cong["event"]:
                     events.append(congestion_event(cong["event"], index))
-                aggregator.update(vehicles, counted_now)
 
                 indicative = (speed_recorder.recorded_ids
                               if speed_recorder.event_type == SPEEDING_INDICATIVE else set())
@@ -432,7 +484,7 @@ class AnalysisSession:
                 for v in vehicles:
                     x1, y1, x2, y2 = (int(n) for n in v["bbox"])
                     rows.writerow(dict(zip(TRACKS_FIELDS, [
-                        index, round(time_s, 3), v["id"], v["class"], v["confidence"],
+                        index, round(time_s, 3), v["id"], v["detected_class"], v["confidence"],
                         x1, y1, x2, y2, v["direction"] or "",
                         "" if v["speed_kmh"] is None else round(v["speed_kmh"], 1),
                         int(v["id"] in counted_now), light.state if light else "",
@@ -445,7 +497,7 @@ class AnalysisSession:
                 processed += 1
                 if on_frame:
                     elapsed = time.perf_counter() - t_start
-                    summary = tracker.get_summary()
+                    summary = final_summary()
                     on_frame(preview, {
                         "analysis_id": self.analysis_id, "frame": index, "time_s": time_s,
                         "frame_count": frame_count,
@@ -453,11 +505,18 @@ class AnalysisSession:
                         "processing_fps": processed / elapsed if elapsed > 0 else None,
                         **summary, "light": light.to_dict() if light else None,
                         "congestion": {k: cong[k] for k in ("level", "vehicle_count", "congested")},
-                        "vehicles": [{**aggregator.get(v["id"]), "current_speed_kmh":
+                        "vehicles": [{**aggregator.get(v["id"]), "vehicle_class": v["class"],
+                                      "detected_class": v["detected_class"], "current_speed_kmh":
                                       None if v["speed_kmh"] is None else round(v["speed_kmh"], 1),
                                       "smoothed_speed_kmh": None if v["speed_smoothed_kmh"] is None
                                       else round(v["speed_smoothed_kmh"], 1),
-                                      "speed_state": (v["speed_display"] or (None,))[0]}
+                                      "speed_state": (v["speed_display"] or (None,))[0],
+                                      # valeur AFFICHÉE sur la vidéo (lissée, tenue 0,5 s,
+                                      # dernière mesure) : le tableau montre la même
+                                      "displayed_speed_kmh": None
+                                      if (v["speed_display"] or (None, None))[1] is None
+                                      else round((v["speed_display"])[1], 1),
+                                      "two_wheeler": v.get("two_wheeler")}
                                      for v in vehicles],
                         "video_fps": info["fps"],
                         "new_events": new_events, "calibration_verified": calib_verified,
@@ -466,7 +525,10 @@ class AnalysisSession:
                         "congestion_zone": zone is not None,
                         "undetermined_crossings": len(red.undetermined_ids) if red else 0,
                         "wrong_way_enabled": wrong_way is not None,
+                        "two_wheeler_status": self.two_wheeler_status,
+                        "bicycle_mode": bicycle_mode,
                         "speed_smoothing_window": smoother.window if smoother else None,
+                        "speed_limit": speed_limit_info(cfg),
                         "active_alerts": active_alerts(vehicles, wrong_ids, speeding_ids,
                                                        indicative - flagged),
                     })
@@ -479,24 +541,49 @@ class AnalysisSession:
             self.status, error = "error", f"{type(exc).__name__}: {exc}"
             raise
         finally:
-            csv_file.close()
+            # disque plein ou fichier inaccessible : la fermeture peut échouer à son
+            # tour ; l'analyse doit quand même être close dans l'historique (sinon
+            # elle resterait « running » indéfiniment).
+            try:
+                csv_file.close()
+            except OSError as exc:
+                self.status = "error"
+                error = error or f"{type(exc).__name__}: {exc}"
             if writer:
                 writer.release()
-            self.summary = tracker.get_summary()
+            self.summary = final_summary()
             # qualité : doubles détections suspectées et alertes de contresens écartées
             # comme doublons (ce qui relie le nombre brut d'alertes au nombre enregistré)
             self.quality = {**duplicates.report(tracker.counted_ids),
+                            # franchissements NON comptés car doubles d'un véhicule déjà compté
+                            "suppressed_double_counts": tracker.guard.report(),
                             "wrong_way_duplicates_suppressed":
                                 {str(k): v for k, v in (wrong_way.duplicates if wrong_way else {}).items()},
                             "video_fps": info["fps"], "frames_processed": processed,
-                            "time_basis": "temps video = index image / fps (pas le temps de traitement)"}
+                            "time_basis": "temps video = index image / fps (pas le temps de traitement)",
+                            "two_wheeler_check": self.two_wheeler_status,
+                            "bicycle_mode": bicycle_mode,
+                            "category_rule": "categorie du comptage (figee) ou la plus frequente "
+                                             "avant le comptage ; classe brute par image dans tracks.csv"}
+            two_report = two_wheelers.report(tracker.counted_ids) if two_wheelers is not None else None
             try:
                 import json
                 (out_dir / "quality.json").write_text(json.dumps(self.quality, indent=1),
                                                       encoding="utf-8")
+                if two_report is not None:
+                    (out_dir / "two_wheelers.json").write_text(
+                        json.dumps({"status": self.two_wheeler_status, **two_report}, indent=1,
+                                   ensure_ascii=False), encoding="utf-8")
             except OSError:
                 pass
-            db.save_vehicles(self.analysis_id, aggregator.rows())
+            try:
+                rows_out = aggregator.rows()
+                for r in rows_out:          # même catégorie que la vidéo et les alertes
+                    r["vehicle_class"] = category_of(r["track_id"])
+                db.save_vehicles(self.analysis_id, rows_out)
+            except Exception as exc:  # noqa: BLE001 - la clôture doit être tentée
+                self.status = "error"
+                error = error or f"{type(exc).__name__}: {exc}"
             db.finish_analysis(self.analysis_id, self.status if self.status != "running" else "error",
                                self.summary, frames_processed=processed,
                                error_message=error, output_video=project_relative(video_out),
@@ -504,6 +591,7 @@ class AnalysisSession:
             db.close()
         return {"analysis_id": self.analysis_id, "status": self.status,
                 "frames_processed": processed, **self.summary, "quality": self.quality,
+                "two_wheelers": two_report,
                 "output_dir": str(out_dir), "output_video": str(video_out) if video_out else None,
                 "tracks_csv": str(tracks_csv)}
 
@@ -566,6 +654,7 @@ SPEED_STATE_MEASURED = "mesure"        # valeur stabilisée disponible
 SPEED_STATE_WARMUP = "calcul"          # dans la zone calibrée, pas encore assez de recul
 SPEED_STATE_OUTSIDE = "hors_zone"      # hors du quadrilatère de calibration : jamais de mesure
 SPEED_STATE_UNSTABLE = "instable"      # valeur non plausible : non affichée
+SPEED_STATE_LAST = "derniere"          # sorti de la zone APRÈS une mesure : dernière valeur lissée
 SPEED_STATE_TEXT = {SPEED_STATE_WARMUP: "calcul en cours...",
                     SPEED_STATE_OUTSIDE: "hors zone de mesure",
                     SPEED_STATE_UNSTABLE: "mesure instable"}
@@ -581,7 +670,11 @@ class SpeedDisplay:
     - un véhicule dont le point au sol est hors du quadrilatère de calibration
       est « hors zone de mesure » (SpeedEstimator n'y mesure jamais) ; dans la
       zone, sans valeur encore : « calcul en cours » ;
-    - une valeur > ``max_kmh`` n'est jamais affichée (« mesure instable »).
+    - une valeur > ``max_kmh`` n'est jamais affichée (« mesure instable ») ;
+    - un véhicule MESURÉ dans la zone qui en sort garde sa dernière valeur
+      lissée, marquée « dernière mesure » (le détecteur ne voit souvent les
+      véhicules lointains qu'en bas de l'image, hors zone) ; un véhicule jamais
+      mesuré reste « hors zone de mesure ».
     Les valeurs enregistrées (tracks.csv, base, alertes) ne changent pas."""
 
     def __init__(self, zone_points=None, refresh_s=0.5, max_kmh=MAX_PLAUSIBLE_KMH):
@@ -591,6 +684,7 @@ class SpeedDisplay:
         self.refresh_s = float(refresh_s)
         self.max_kmh = float(max_kmh)
         self._shown = {}               # tid -> (valeur affichée, temps vidéo)
+        self._last = {}                # tid -> dernière valeur lissée mesurée dans la zone
 
     def in_zone(self, point):
         if self.zone is None:
@@ -601,10 +695,15 @@ class SpeedDisplay:
         """(état, valeur affichée ou None)."""
         if kmh is None:
             self._shown.pop(track_id, None)
-            state = SPEED_STATE_WARMUP if self.in_zone(ground_point) else SPEED_STATE_OUTSIDE
-            return state, None
+            if self.in_zone(ground_point):
+                self._last.pop(track_id, None)       # mesure perdue dans la zone : on repart
+                return SPEED_STATE_WARMUP, None
+            if track_id in self._last:
+                return SPEED_STATE_LAST, self._last[track_id]
+            return SPEED_STATE_OUTSIDE, None
         if kmh > self.max_kmh:
             return SPEED_STATE_UNSTABLE, None
+        self._last[track_id] = float(kmh)
         last = self._shown.get(track_id)
         if last is None or time_s - last[1] >= self.refresh_s - 1e-9 or time_s < last[1]:
             last = (float(kmh), time_s)
@@ -615,6 +714,21 @@ class SpeedDisplay:
         keep = set(present_ids)
         for tid in [t for t in self._shown if t not in keep]:
             del self._shown[tid]
+        for tid in [t for t in self._last if t not in keep]:
+            del self._last[tid]
+
+
+def speed_limit_info(cfg):
+    """Limite de vitesse de la scène, avec sa nature et sa source (affichage).
+    None si aucune limite n'est configurée."""
+    sp = cfg.get("speed") or {}
+    if sp.get("limit_kmh") is None:
+        return None
+    return {"limit_kmh": sp["limit_kmh"], "margin_kmh": sp.get("margin_kmh", 0),
+            "calibrated": cfg.get("calibration") is not None,
+            "demo": bool(sp.get("demo_limit")), "source": sp.get("limit_source"),
+            "calibration_verified": sp.get("calibration_status") == "verified"
+            and cfg.get("calibration") is not None}
 
 
 def speed_label(v, speed_enabled, show_kmh, calib_verified, limit_kmh=None, margin_kmh=None):
@@ -627,13 +741,14 @@ def speed_label(v, speed_enabled, show_kmh, calib_verified, limit_kmh=None, marg
     - « vitesse masquee » : km/h non affichés (calibration non validée et
       affichage des estimations désactivé).
     Calibration vérifiée : « 87 km/h ». Non vérifiée : « ~87 km/h est. »
-    (ESTIMATION). Au-dessus de limite + marge : « > seuil »."""
+    (ESTIMATION). Au-dessus de limite + marge : « > seuil ». Véhicule sorti de
+    la zone après une mesure : même texte suivi de « (derniere mesure) »."""
     if not speed_enabled:
         return None
     state, kmh = v.get("speed_display") or (None, displayed_speed(v))
     if state is None:
         state = SPEED_STATE_MEASURED if kmh is not None else SPEED_STATE_WARMUP
-    if state != SPEED_STATE_MEASURED or kmh is None:
+    if state not in (SPEED_STATE_MEASURED, SPEED_STATE_LAST) or kmh is None:
         return SPEED_STATE_TEXT.get(state, SPEED_STATE_TEXT[SPEED_STATE_WARMUP]), "n/d"
     if not show_kmh:
         return "vitesse masquee", "n/d"
@@ -641,6 +756,8 @@ def speed_label(v, speed_enabled, show_kmh, calib_verified, limit_kmh=None, marg
     text = f"{kmh:.0f} km/h" if calib_verified else f"~{kmh:.0f} km/h est."
     if status in ("indicative", "depassement"):
         text += " > seuil"
+    if state == SPEED_STATE_LAST:
+        text += " (derniere mesure)"
     return text, status
 
 
@@ -815,6 +932,11 @@ def annotate(frame, vehicles, tracker, stop_line, light, light_source, congestio
         if not layers["labels"]:
             continue
         label = f"#{tid} {v['class']}"
+        if v["class"] in ("motorbike", "bicycle") and v.get("two_wheeler") in TWO_WHEELER_TAGS:
+            # mention du modèle EXTERNE (« ext. »), distincte de la classe de best.pt ;
+            # seulement sur une catégorie « motorbike » (ou « bicycle » en mode vélo,
+            # qui en vient) : sur « car », elle serait trompeuse
+            label += f" ({TWO_WHEELER_TAGS[v['two_wheeler']]} ext.)"
         limit, margin = speed_limit[:2] if speed_limit else (None, None)
         second = speed_label(v, speed_enabled, show_kmh, calib_verified, limit, margin)
         if second is None:                 # pas de calibration : comportement d'origine

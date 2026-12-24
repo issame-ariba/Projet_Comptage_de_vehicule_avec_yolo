@@ -30,8 +30,10 @@ réécrits après coup.
 | `README.md` | état actuel (corrections postérieures à `f03f4a9` incluses) | utilisation, configuration, règles, tests, **limites actuelles** |
 | `RAPPORT_FINAL.md` | `37d0bec` (historique) | réalisation de la partie du membre 4 et intégration ; 97 tests à cette date |
 | `AUDIT_FINAL.md` | audit de `37d0bec` (historique) | audit indépendant ; plusieurs points ont été corrigés depuis (voir son bandeau) |
-| `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 13 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale |
+| `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 17 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale ; 14 : nouvelles vidéos, diagnostic vélo/moto ; 15 : finalisation (RAG sur les résultats, avis externe vélo/moto, fin d'analyse après une erreur disque) ; 16 : vraies infractions, vitesse, catégories ; 17 : modèle 5 classes, garde anti-double comptage, erreur Tkinter |
+| `RAPPORT_FINAL_PROJET.md` | état actuel (24/12/2026, non commité) | **rapport final** : architecture, fonctionnalités validées, résultats des tests et des vidéos, RAG, XAI, limites, scénario de démonstration ; **§ 13 : état final** (réel / simulé / limites, comparaison des deux modèles) |
 | `docs/GUIDE_DEMO.md` | état actuel | **guide de démonstration** : déroulé, résultats attendus, ce qui est validé et ce qui reste expérimental |
+| `docs/NOUVELLES_VIDEOS.md` | état actuel | 8 nouvelles vidéos réelles : sources, licences, conversion, configurations, **résultats mesurés**, diagnostic « vélo affiché comme moto » et limites |
 | `docs/RAG.md` | état actuel | assistant documentaire : sources, chaîne, configuration, commandes, limites |
 | `docs/EXPLICABILITE.md` | état actuel | explications des détections et alertes, carte d'occlusion, méthodes écartées |
 
@@ -57,6 +59,8 @@ réécrits après coup.
 | F13 | Export CSV | `src/statistics.py` | validé |
 | — | Rapport PDF d'une analyse (résumé, graphiques, événements) | `src/statistics.py` (`export_report_pdf`) | validé (test + génération réelle) |
 | — | Contrôle des doublons possibles (`quality.json`) | `src/main.py` (`DuplicateMonitor`) | informatif : signale, ne corrige pas les comptages |
+| — | Catégorie unique par véhicule (vidéo, tableau, alertes, base, exports, RAG) | `src/categories.py` | catégorie du comptage (figée) ou la plus fréquente avant le comptage, sans scintillement ; classe brute par image dans `tracks.csv` ; validé sur 7 vidéos réelles (comptages inchangés ; changements d’étiquette d’un même ID : 730 → 75) |
+| — | Mode explicite « vélos comptés à part » | `src/categories.py`, `two_wheeler_check.count_bicycles_separately` | **désactivé par défaut** ; catégorie `bicycle` = « motorbike » de best.pt jugé vélo par le modèle **externe** ; même ID, compté une seule fois |
 | — | Relecture d'une analyse, séquence d'un événement, pause, plein écran | `src/ui_player.py`, `src/interface.py` | validé (interface réelle) |
 | — | Paramètres : limites, calibration à la souris, scènes locales | `src/ui_settings.py`, `src/app_settings.py` | validé (interface réelle) |
 
@@ -91,6 +95,17 @@ Page « Assistant RAG » ou `python -m src.rag ask "…"`. Détails : `docs/RAG.
   alerte ? ») :
   - les **faits** viennent de SQLite et de `tracks.csv` ;
   - les documents expliquent seulement la règle.
+- **Questions sur les résultats d'une analyse** (« Combien de véhicules ont
+  été comptés ? », « Quelles catégories ? », « Quelles alertes ? », « Fais le
+  bilan ») :
+  - les chiffres sont lus dans la base de l'analyse choisie (ou de la plus
+    récente), avec leur source, jamais produits par un LLM ;
+  - les alertes sont données avec leur nature (Détection, Estimation,
+    Simulation, Séquence contrôlée) ;
+  - sans analyse enregistrée, la réponse le dit.
+- **Mode affiché** : « recherche documentaire » (extractif), « LLM »
+  seulement si le modèle local a réellement rédigé une réponse aux citations
+  valides ; sinon retour automatique au mode extractif avec un avertissement.
 
 ## 1 ter. Explicabilité
 
@@ -108,7 +123,10 @@ Détails : `docs/EXPLICABILITE.md`.
   - la règle déclenchée, la conclusion (« alerte indicative / potentielle, pas
     une infraction ») et les limites.
 - **Pour un véhicule suivi :** classe, confiance, boîte, ID, déplacement,
-  comptage.
+  comptage ; **raison d'une vitesse indisponible** (scène non calibrée, jamais
+  entré dans la zone de mesure, moins de 0,5 s dans la zone) ; **changement
+  de classe** signalé comme une incertitude du modèle ; avis du **modèle
+  externe** deux-roues s'il est activé (présenté comme tel).
 - **Visualisation :** image brute de la vidéo avec boîtes, IDs, confiance,
   trajectoire du point au sol, ligne d'arrêt et ligne de comptage.
 - **Carte d'occlusion (expérimental) :** baisse de confiance de la détection
@@ -150,14 +168,19 @@ vehicle-monitoring/
 │   ├── explainability.py      M4  explications des détections et des alertes
 │   ├── assistant.py           M4  questions sur un événement (faits + règles)
 │   ├── scenes.py              M4  catalogue des scènes (configs/scenes.json) pour l'interface
+│   ├── two_wheelers.py        M4  avis optionnel d'un modèle externe COCO sur les boîtes « motorbike »
 │   └── main.py                M4  intégration finale (AnalysisSession) + CLI
-├── tests/                     393 tests pytest (voir section 9)
-├── tools/                     pick_points.py, tester_lignes.py, evaluate_model.py, inverser_video.py
+├── tests/                     516 tests pytest (voir section 9)
+├── tools/                     pick_points.py, tester_lignes.py, evaluate_model.py, inverser_video.py,
+│                              tester_nouvelles_videos.py (analyse réelle des scènes « Nouvelle »),
+│                              diagnostic_velo_moto.py (classe brute / affichée des deux-roues)
 ├── models/best.pt             modèle YOLO11n du projet
+├── models/externe/           modèle externe COCO optionnel (téléchargé, ignoré par Git)
 ├── dataset/                   dataset Roboflow (YOLO)
 ├── docs/captures/             captures d'écran ; docs/exemples_csv/ : exports réels
 ├── docs/GUIDE_DEMO.md         guide de démonstration
 ├── docs/VIDEOS_TEST.md        vidéos de test : sources, licences, configurations, limites
+├── docs/NOUVELLES_VIDEOS.md   8 nouvelles vidéos (videos/input/nouvelles/) : sources, résultats, limites
 ├── docs/rag/                  sources du RAG (sources.json, technique/, reglementaire/, pedagogique/)
 ├── data/  results/            données locales / résultats générés (ignorés par Git)
 └── videos/input/              vidéos à analyser (ignorées par Git)
@@ -217,6 +240,23 @@ Attendu : `2.8.0+cu128 True` puis `{0: 'bus', 1: 'car', 2: 'motorbike', 3: 'truc
 Sans l'index cu128, pip installe un PyTorch CPU : l'analyse fonctionne, mais plus
 lentement.
 
+### Modèle externe optionnel (vérification vélo / moto)
+
+`best.pt` n'a pas de classe vélo. Une **vérification optionnelle** des
+boîtes « motorbike » peut utiliser le modèle **pré-entraîné COCO** `yolo11n.pt`
+(Ultralytics, **AGPL-3.0**, 5,6 Mo). Ce n'est **pas** le modèle de l'équipe et
+il n'est pas versionné (`models/externe/` est ignoré par Git) :
+
+```powershell
+mkdir models\externe
+curl.exe -L -A "vehicle-monitoring-student-project/1.0" -o models\externe\yolo11n.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
+certutil -hashfile models\externe\yolo11n.pt SHA256
+# attendu : 0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1
+```
+
+Sans ce fichier, l'analyse fonctionne normalement ; la vérification est
+indiquée « modèle externe absent » (voir section 5, `two_wheeler_check`).
+
 ### Vidéo de démonstration
 
 Le dépôt ne contient pas de vidéo (fichiers lourds ignorés par Git). La démo
@@ -241,6 +281,16 @@ caractéristiques, limites et commandes de téléchargement :
 **`docs/VIDEOS_TEST.md`**. Chaque vidéo a sa configuration dans `configs/` ;
 l'association est déclarée dans `configs/scenes.json`.
 
+### Nouvelles vidéos réelles (`videos/input/nouvelles/`)
+
+Huit vidéos Wikimedia Commons supplémentaires (CC0, domaine public, CC BY 3.0 /
+4.0, CC BY-SA 4.0), converties en MP4 : 2 autoroutes (E18 Ramsum, E63 Tampere),
+2 intersections urbaines (Montréal, Tioumen), feux (Gaithersburg), rond-point
+(La Crosse, drone), trafic dense (E18 Lysaker), multi-catégories (San
+Francisco). Chacune a sa configuration `configs/nouv_*.json` et apparaît dans la
+liste « Scène » (titres « Nouvelle - … »). Sources, conversion, téléchargement,
+résultats mesurés avec `best.pt` et limites : **`docs/NOUVELLES_VIDEOS.md`**.
+
 ## 4. Lancement
 
 Toujours depuis la racine du projet, environnement activé. **Utiliser
@@ -257,7 +307,10 @@ Toujours depuis la racine du projet, environnement activé. **Utiliser
 | `python main.py --video V --config config.json` | Pipeline historique du membre 3 (inchangé) |
 | `python -m pytest -q -W error` | Tous les tests (avertissements traités comme des erreurs) |
 | `python tools\evaluate_model.py --split test` | Évaluation mAP de `best.pt` (copie du split dans `results/eval`) |
+| `python tools\evaluer_modeles.py evaluer models\best.pt models\best_5classes_v1.pt` | Comparaison des deux modèles sur le jeu de test indépendant des 6 vidéos de test (P, R, mAP, confusions, manqués ; `results/eval/eval_test_v2.json`) |
+| `python tools\tester_nouvelles_videos.py SCÈNES --sans-video --modele models\best_5classes_v1.pt --dossier D` | Analyses réelles avec un autre modèle, dans un dossier séparé |
 | `python tools\pick_points.py V` | Cliquer pour relever des coordonnées (ligne, ROI, calibration) |
+| `python tools\tester_nouvelles_videos.py` | Analyse réelle (best.pt) des 8 scènes « Nouvelle » ; résultats, aperçus et `resume.json` dans `results/tests_nouvelles_videos/` (base SQLite séparée) |
 | `python tools\inverser_video.py V V_inverse` | Séquence contrôlée pour la démo du contresens (vidéo lue à l'envers) |
 | `python -m src.traffic_light --video V --roi x1 y1 x2 y2 --csv feu.csv` | Diagnostic HSV du feu image par image |
 | `python -m src.rag build` | Construire / mettre à jour l'index documentaire (`results/rag_index/`) |
@@ -275,10 +328,20 @@ un message ; si la configuration ne correspond pas à la vidéo (par exemple
 celle du parking sur l'autoroute), un avertissement s'affiche et le lancement
 demande une confirmation.
 
+Avant le lancement, la page affiche aussi la **fiche de la vidéo**, lue avec
+OpenCV : catégorie de la scène, résolution, images/s, durée et nombre d'images,
+et l'**état de la calibration** (« absente : pas de km/h », « approximative,
+non vérifiée : km/h estimés » ou « vérifiée »). L'**aperçu** (première image) montre la
+ligne de comptage, la zone de mesure de vitesse, la zone de congestion et la
+ligne d'arrêt de la configuration choisie ; il se met à jour quand la
+configuration change.
+
 **Vitesse affichée par véhicule** (vidéo annotée et aperçu), quand une
 calibration existe. L'étiquette est placée **au-dessus** de la boîte (sous la
 boîte, elle disparaissait en bas de l'image) et sa taille suit la résolution :
-- ligne 1 : `#ID catégorie` ;
+- ligne 1 : `#ID catégorie` (catégorie unique du véhicule, `src/categories.py` :
+  celle du comptage, figée, ou la plus fréquente avant le comptage ; plus de
+  « car » / « truck » qui alternent d'une image à l'autre) ;
 - ligne 2 : la vitesse ou son état, sans jamais inventer de valeur :
   - `87 km/h` : calibration déclarée vérifiée (`speed.calibration_status`) ;
   - `~87 km/h est.` : **estimation**, calibration non vérifiée ;
@@ -290,6 +353,15 @@ boîte, elle disparaissait en bas de l'image) et sa taille suit la résolution :
   - « vitesse masquee » : estimations désactivées (voir ci-dessous).
 - La valeur affichée est **tenue 0,5 s** avant d'être rafraîchie (lisibilité) ;
   les valeurs enregistrées ne sont pas modifiées.
+- **Tableau « Véhicules et vitesses »** (supervision) : ID, catégorie, sens,
+  compté, « Vitesse affichée (lissée) » (même valeur que l'étiquette vidéo),
+  « Max (brute) » et « Médiane (brute) » (valeurs du module vitesse, identiques à
+  l'historique et à l'export CSV), « Statut vitesse » (calibrée, estimée,
+  dernière mesure, ou « indisponible : » + raison : scène non calibrée, hors
+  zone, calcul en cours, mesure instable). Au-dessus, la ligne « Limite » donne
+  la valeur, la marge, « DÉMONSTRATION » si c'est un réglage de démo, la
+  source (`speed.limit_source`) et si un dépassement est VÉRIFIÉ ou seulement
+  ESTIMÉ ; sur une scène non calibrée, elle indique « non applicable ».
 - La **zone de mesure** (quadrilatère de calibration) est tracée en pointillés
   jaunes « zone de mesure de vitesse ».
 
@@ -374,6 +446,8 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
 | `congestion.low_threshold`, `high_threshold`, `slow_speed_kmh`, `min_duration_s` | seuils de densité, vitesse lente, durée minimale | 5, 12, 10 km/h, 5 s |
 | `congestion.zone` | zone de surveillance : polygone **simple** (côtés qui ne se croisent pas ; concave accepté) d'au moins 3 points `[x, y]` numériques (pas de `true`/`false`) **en pixels de l'image** (pas en proportions), même repère que `line_y` ; un véhicule y est compté si son point au sol (milieu du bas de la boîte) est dedans ou sur le bord ; `null` = toute l'image | `null` |
 | `wrong_way` | règle du contresens : `null` (désactivée) ou `{"lanes": [...], ...}`. Chaque voie : `name`, `zone` (polygone en pixels comme `congestion.zone`, `null` = toute l'image), `allowed_direction` (`"down"`, `"up"`, `"left"`, `"right"` ou vecteur `[dx, dy]` en pixels, y vers le bas). Paramètres : `min_displacement_px` (déplacement minimal du point au sol entre les deux positions comparées), `window` (écart, en observations du même ID, entre ces positions), `min_observations` (observations à contresens **consécutives** exigées), `max_angle_deg` (écart angulaire maximal avec le sens interdit, dans ]0, 90[), `max_gap_frames` (absence au-delà de laquelle l'historique d'un ID repart de zéro) | `null` ; 20 px, 5, 5, 45°, 5 |
+| `two_wheeler_check` | vérification des boîtes « motorbike » par le modèle externe COCO : `enabled`, `model_path`, `conf`, `max_checks` (vérifications par ID), `every_n_frames`. Ne change **jamais** la classe ni le comptage de `best.pt` : ajoute un avis « vélo probable / moto confirmée / non confirmé » (vidéo, tableau des véhicules, `two_wheelers.json`, explication). Activée dans les configurations de San Francisco, Montréal, Tioumen, Lysaker, Cuttack et Munich. `count_bicycles_separately` (mode **explicite**, exige `enabled`) : un « motorbike » jugé « vélo probable » est compté dans la catégorie `bicycle` (retiré de `motorbike`, jamais compté deux fois) ; activé dans **aucune** configuration livrée | `enabled: false`, `models/externe/yolo11n.pt`, 0.25, 5, 2, `count_bicycles_separately: false` |
+| `speed.limit_source` | origine de `limit_kmh` affichée sous le tableau des véhicules (ex. « panneau visible ») ; `null` = « non renseignée » | `null` |
 | `output.*` | dossier, base SQLite, vidéo annotée, captures | `results/` |
 | `rag.*` | assistant documentaire : `manifest`, `index_dir`, `embedding_backend` (`tfidf`/`ollama`), `embedding_model`, `llm_backend` (`none`/`ollama`), `llm_model`, `ollama_url`, `top_k`, `min_score`, `chunk_size`, `chunk_overlap` (détails : `docs/RAG.md`) | `tfidf`, `none` (aucun LLM) |
 
@@ -566,7 +640,7 @@ issus de l'analyse de la vidéo de démonstration, sont dans `docs/exemples_csv/
 Le déroulé complet (contresens, RAG, explicabilité, ce qui est validé ou
 expérimental) est dans **`docs/GUIDE_DEMO.md`**. Version courte :
 
-1. `python -m pytest -q -W error` : 393 tests réussis, en 2 min environ (voir section 9).
+1. `python -m pytest -q -W error` : 516 tests réussis, en 2 à 4 minutes (voir section 9).
 2. `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json`
 3. **Supervision vidéo** : cliquer **Lancer l'analyse**. On voit :
    - la vidéo annotée, avec ID, catégorie et vitesse au-dessus de chaque
@@ -597,10 +671,13 @@ vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -q -W error` lance **393 tests** (`-W error` : avertissements
+`python -m pytest -q -W error` lance **544 tests** (`-W error` : avertissements
 traités comme des erreurs). Résultat attendu :
-- **393 réussis** lorsque toutes les ressources de test sont présentes
-  (mesuré le 24/12/2026 dans le dossier du projet) ;
+- **544 réussis** lorsque toutes les ressources de test sont présentes
+  (mesuré le 24/12/2026 dans le dossier du projet, en 2 min 16) ;
+- sans les vidéos de `videos/input/nouvelles/`, les 8 tests
+  `test_video_reelle_lisible_et_caracteristiques` sont ignorés ; sans
+  `models/best.pt`, `test_classes_declarees_dans_best_pt` l'est aussi ;
 - sans la vidéo `videos/input/car-detection.mp4` (clone neuf sans
   téléchargement), `test_tracking_reel_ids_et_comptage` est ignoré (1 ignoré) ;
   les nouveaux tests de scènes n'ont besoin d'aucune vidéo (résolutions notées
@@ -621,7 +698,20 @@ stabilisation des vitesses et le contresens (section 10), 321 après la
 stabilisation finale (section 11), 367 avec la vitesse par véhicule, les scènes
 réelles et la sélection de scène (section 12, `tests/test_speed_overlay_and_scenes.py`),
 393 avec l'affichage final des vitesses, le contrôle des doublons et les pages de
-l'interface (section 13, `tests/test_speed_display_final.py`, `tests/test_interface_final.py`).
+l'interface (section 13, `tests/test_speed_display_final.py`, `tests/test_interface_final.py`),
+447 avec les nouvelles vidéos, la fiche et l'aperçu de la sélection, la vitesse
+« dernière mesure » et la chaîne des classes (section 14,
+`tests/test_nouvelles_videos.py`, `tests/test_classes_modele.py`), 480 avec les questions sur
+les résultats d'une analyse, l'avis externe vélo/moto, la fin d'analyse après une erreur
+disque et la note des classes visible (section 15, `tests/test_assistant_analyse.py`,
+`tests/test_two_wheelers.py`, `tests/test_fin_analyse_erreur_disque.py`), 516 avec le
+statut de vitesse par véhicule, la limite et sa source, les scènes réelles de recherche
+d'infractions, la catégorie unique et le mode vélo (section 16,
+`tests/test_vitesse_supervision.py`, `tests/test_scenes_infractions.py`,
+`tests/test_categories.py`), 544 avec la garde anti-double comptage, le choix du
+modèle, la fermeture des analyses orphelines et le correctif Tkinter (section 17,
+`tests/test_count_guard.py`, `tests/test_choix_modele.py`,
+`tests/test_analyses_orphelines.py`, `tests/test_tk_thread_gc.py`).
 
 Les données synthétiques sont signalées dans chaque fichier ;
 `tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de
@@ -652,6 +742,9 @@ vrai modèle et de vraies données.
 | `test_speed_overlay_and_scenes.py` | vitesse par véhicule sur la vidéo, catalogue de scènes, sélection de scène dans l'interface |
 | `test_speed_display_final.py` | états de la vitesse affichée (calcul en cours, hors zone, instable, tenue 0,5 s), étiquette au-dessus de la boîte même en bas d'image, taille du texte, zone de mesure tracée, calques, `DuplicateMonitor` |
 | `test_interface_final.py` | nature des événements, `quality.json`, préférences, scènes locales, formulaire de paramètres, pause du contrôleur, rapport PDF, lecteur vidéo ; fenêtre Tk réelle : navigation, vitesses estimées, pause/reprise, relecture et séquence d'un événement, filtres, calques, enregistrement d'une scène, indicateurs |
+| `test_assistant_analyse.py` | questions sur les résultats d'une analyse : comptages, catégories (limite du modèle), alertes et leur nature lus dans SQLite, analyse choisie ou absente, base vide, questions de règle non détournées, raisons d'une vitesse indisponible, changement de classe |
+| `test_two_wheelers.py` | avis du modèle externe vélo/moto : verdicts, recadrage, seules les boîtes « motorbike », modèle absent ou désactivé, configuration, analyse complète où la classe de `best.pt` reste inchangée, `two_wheelers.json`, mention « ext. » seulement sur « motorbike » |
+| `test_fin_analyse_erreur_disque.py` | erreur d'écriture (disque plein simulé) : l'analyse est close « error » avec son message, jamais laissée « running » |
 | `test_speed_alerts_and_direction.py` | I2 : politique `unverified_alerts` (vérifiée / indicative / off) dans SQLite, CSV, `tracks.csv`, console, capture, interface ; m2 : sens au point au sol (boîte qui grandit, tremblement, boîte presque immobile, ligne verticale et repli), intégration, configuration contradictoire |
 
 ## 10. Valider sur une vidéo réelle (à faire avec une vidéo adaptée)
@@ -693,6 +786,46 @@ contresens (ou une scène reconstituée et filmée).
 l'écart en %.
 
 ## 11. Limites connues
+
+**Deux modèles de détection (24/12/2026).** `models/best.pt` (4 classes) reste
+le modèle **par défaut**. `models/best_5classes_v1.pt` (bus, car, motorbike,
+truck, bicycle) a été entraîné sur `data/dataset_v2/` et se choisit dans
+**Paramètres → Modèle de détection** ; ce choix s'applique à l'analyse
+suivante. Sur le jeu de test indépendant, il est nettement meilleur
+(mAP50 0,395 contre 0,090). En comptage, il n'est pas meilleur partout : il
+compte des doubles sur les véhicules longs, de faux « motorbike » et seulement
+207 boîtes de vélos ont servi à l'apprentissage. Il reste donc
+**expérimental**, et la vérité du jeu de test doit être relue par un humain.
+Détails : `RAPPORT_FINAL_PROJET.md`, § 13. Certaines images COCO
+d'entraînement sont NC : usage non commercial.
+
+**Doubles comptages.** La garde `src/count_guard.py` écarte un franchissement
+dans deux cas : une boîte éphémère qui recouvre un véhicule déjà suivi, ou un
+ID qui recouvre un véhicule déjà compté. Chaque cas est tracé dans
+`quality.json`, l'historique et l'explication. Elle a évité 3 doubles réels
+sans retirer de véhicule voisin. Un changement d'ID sans recouvrement
+(San Francisco #351) reste compté deux fois.
+
+**Vélos affichés « motorbike ».** `best.pt` n'a que 4 classes (bus, car,
+motorbike, truck), et aucune classe vélo. Un vélo reçoit donc le score
+« motorbike ». Ce n'est pas une erreur de correspondance ou d'affichage :
+la prédiction brute est identique à la classe affichée. La classe
+« motorbike » recouvre aussi des piétons ou des objets sur les scènes denses.
+Seul un réentraînement avec des vélos annotés corrigerait ce point
+(diagnostic et proposition : `docs/NOUVELLES_VIDEOS.md`, § 8). En attendant,
+la vérification optionnelle par le modèle externe COCO (`two_wheeler_check`)
+signale les « vélos probables » **sans modifier** la classe ni le comptage ;
+l'interface rappelle la limite dans l'onglet Catégories. Le mode explicite
+`count_bicycles_separately` compte ces vélos à part : vérifié à l'image, 7 avis
+« vélo probable » sur 7 étaient de vrais vélos, mais 1 cycliste de Cuttack a été
+déclaré « moto confirmée » et l'avis dépend des images vérifiées ; il reste donc
+désactivé par défaut (`RAPPORT_FINAL_PROJET.md`, § 12).
+
+**Voiture / camion / bus.** Des camions sont comptés « car » ou « bus » (A40,
+E18, San Francisco) et un bus « car » (Lysaker) : erreur du **modèle**, que ni la
+décision sur plusieurs images ni `agnostic_nms` ne corrigent (mesuré sur
+135 véhicules comptés étiquetés à la main). Plan de réentraînement :
+`docs/PLAN_REENTRAINEMENT_CATEGORIES.md`.
 
 **Ce qui n'est PAS validé sur des données réelles** (logique testée uniquement
 sur des données synthétiques) :
@@ -832,4 +965,6 @@ Détails :
 - Vidéo de démonstration : Intel IoT DevKit sample-videos, CC BY 4.0.
 - Vidéos de test supplémentaires : Wikimedia Commons (CC0, CC BY 3.0,
   CC BY-SA 3.0), auteurs et attributions dans `docs/VIDEOS_TEST.md`.
+- Nouvelles vidéos : Wikimedia Commons (CC0, domaine public, CC BY 3.0, CC BY 4.0,
+  CC BY-SA 4.0), auteurs et attributions dans `docs/NOUVELLES_VIDEOS.md`.
 - Ultralytics YOLO : AGPL-3.0.
