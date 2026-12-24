@@ -1,0 +1,11 @@
+Dossier des documents RÉGLEMENTAIRES de l'assistant documentaire (RAG).
+
+Il est vide à la livraison : aucun texte réglementaire n'a été fourni avec le
+projet, et l'assistant n'en invente aucun.
+
+Pour en ajouter : déposer ici le texte officiel (PDF, .md ou .txt), par exemple
+un extrait du Code de la route ou une procédure fournie par l'enseignant, en
+indiquant dans le nom du fichier sa référence et sa date. Puis reconstruire
+l'index (python -m src.rag build, ou le bouton de l'onglet « Assistant RAG »).
+
+Les fichiers dont le nom commence par « _ » (comme celui-ci) ne sont pas indexés.

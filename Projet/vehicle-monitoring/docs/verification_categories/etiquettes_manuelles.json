@@ -1,0 +1,37 @@
+{
+  "_description": "Etiquetage MANUEL (24/12/2026, membre 4 assiste par Claude) des vehicules COMPTES par l'application, a partir de vignettes de l'image du franchissement (tools/diagnostic_categories.py). Seuls les vehicules comptes sont etiquetes : les vehicules jamais comptes (manques) ne figurent pas ici. Ce n'est PAS une verite terrain complete (pas d'annotation image par image). 'observe' = categorie vue a l'image parmi les 4 classes du modele (bus, car, motorbike, truck) ; 'doublon_de' = meme objet physique deja compte sous un autre ID ; 'ambigu' = cas discutable.",
+  "reference_runs": "results/tests_nouvelles_videos/<scene>/analysis_XXXX/tracks.csv (mode standard, best.pt, confiance 0,1)",
+  "scenes": {
+    "autoroute_a40": {"analysis": "analysis_0013", "default": "car",
+      "ids": {"52": {"observe": "truck"}, "83": {"observe": "truck"}, "141": {"observe": "truck"},
+              "173": {"observe": "truck", "note": "boite geante sur un camion proche de la camera"},
+              "174": {"observe": "truck", "doublon_de": 173}}},
+    "nouv_autoroute_e18_ramsum": {"analysis": "analysis_0011", "default": "car",
+      "ids": {"26": {"observe": "truck"}, "63": {"observe": "truck"}, "90": {"observe": "truck"},
+              "155": {"observe": "truck", "note": "camion-citerne"},
+              "14": {"observe": "car", "ambigu": "fourgon utilitaire (type Sprinter)"}}},
+    "nouv_trafic_dense_e18_lysaker": {"analysis": "analysis_0022", "default": "car",
+      "ids": {"23": {"observe": "motorbike"}, "436": {"observe": "bus", "note": "bus rouge, confiance 0,18"},
+              "463": {"observe": "bus", "doublon_de": 436, "note": "boite geante de 3 images sur le bus et des voitures"}}},
+    "nouv_intersection_montreal_pie_ix": {"analysis": "analysis_0024", "default": "car", "ids": {}},
+    "nouv_multi_categories_san_francisco": {"analysis": "analysis_0023", "default": "car",
+      "ids": {"4": {"observe": "truck", "note": "camion porteur Isuzu 'Skyline'"},
+              "26": {"observe": "truck", "doublon_de": 4},
+              "168": {"observe": "bus", "note": "trolleybus"},
+              "351": {"observe": "car", "doublon_de": 250, "note": "meme SUV rouge que #250, masque par un cycliste"}}},
+    "nouv_intersection_tioumen": {"analysis": "analysis_0021", "default": "car", "ids": {}},
+    "trafic_dense_cuttack": {"analysis": "analysis_0018", "default": null, "ids": {},
+      "note": "aucun vehicule compte ; diagnostic sur les IDs suivis (voir RAPPORT_FINAL_PROJET.md)"}
+  },
+  "deux_roues_avis_externe": {
+    "_description": "Verification manuelle de chaque avis du modele externe (yolo11n.pt COCO) sur les boites 'motorbike'.",
+    "velo_probable_corrects": {"nouv_multi_categories_san_francisco": [354], "nouv_intersection_montreal_pie_ix": [10, 304],
+                               "nouv_intersection_tioumen": [51, 54, 81, 109]},
+    "velo_probable_faux": {},
+    "note_tioumen": "51, 54, 81, 109 = le MEME cycliste livreur (ID fragmente par le suivi)",
+    "velos_manques": {"trafic_dense_cuttack": {"15": "cycliste declare 'moto confirmee' (erreur du modele externe)"},
+                      "nouv_intersection_montreal_pie_ix": {"67": "cycliste reste 'non confirme'"}},
+    "motos_confirmees_verifiees": {"nouv_trafic_dense_e18_lysaker": [23],
+                                   "trafic_dense_cuttack": [1, 53, 60, 116, 163, 230, 237, 308, 315, 339, 353, 360, 362]}
+  }
+}

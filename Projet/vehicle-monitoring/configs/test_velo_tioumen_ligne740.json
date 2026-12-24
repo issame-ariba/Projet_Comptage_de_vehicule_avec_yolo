@@ -1,0 +1,18 @@
+{
+  "_commentaire": "CONFIGURATION DE TEST (membre 4, 24/12/2026) - pas une scene de production. Derivee de nouv_intersection_tioumen.json : seule la ligne de comptage est deplacee a y=740, sur la trajectoire du cycliste livreur (piste a droite de l'image), pour verifier qu'un velo qui franchit la ligne est compte une seule fois et classe velo par le mode explicite count_bicycles_separately (modele externe yolo11n COCO). Avec la ligne d'origine (y=700) ce cycliste n'est pas compte : son suivi est fragmente (IDs 54 puis 81) exactement au niveau de la ligne.",
+  "line_y": 740,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  },
+  "two_wheeler_check": {
+    "enabled": true,
+    "count_bicycles_separately": true
+  }
+}

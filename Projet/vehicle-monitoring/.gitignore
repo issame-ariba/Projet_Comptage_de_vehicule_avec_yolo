@@ -1,5 +1,24 @@
-﻿dataset/
+dataset/
 models/*.pt
+# modèle EXTERNE pré-entraîné (COCO), téléchargé localement : voir README
+models/externe/
 videos/
 __pycache__/
 *.cache
+
+# Environnement et outils
+.venv/
+.pytest_cache/
+.ultralytics/
+runs/
+
+# Résultats générés (analyses, base SQLite, captures, journaux)
+results/*
+!results/.gitkeep
+# scènes créées depuis l'interface (page Paramètres)
+configs/local/
+data/*
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm

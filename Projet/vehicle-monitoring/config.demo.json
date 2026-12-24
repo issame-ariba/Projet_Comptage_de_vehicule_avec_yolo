@@ -1,0 +1,28 @@
+{
+  "_commentaire": "Configuration de DEMONSTRATION pour videos/input/car-detection.mp4 (Intel sample-videos, CC BY 4.0). Calibration APPROXIMATIVE (non verifiee) : largeur d'une Toyota Prius visible (~1,76 m) = ~112 px, soit ~63,6 px/m en vue zenithale. Feu SIMULE (mode schedule) : aucun feu n'est visible dans cette video.",
+  "line_y": 216,
+  "calibration": {
+    "image_points": [[0, 0], [768, 0], [768, 432], [0, 432]],
+    "width_m": 12.07,
+    "length_m": 6.79
+  },
+  "speed": {
+    "calibration_status": "unverified",
+    "limit_kmh": 10.0,
+    "margin_kmh": 2.0,
+    "min_consecutive": 5,
+    "demo_limit": true,
+    "limit_source": "reglage de demonstration (parking, aucun panneau dans la video)"
+  },
+  "traffic_light": {
+    "mode": "schedule",
+    "cycle": [["green", 6.0], ["yellow", 2.0], ["red", 7.0]],
+    "offset_s": 0.0
+  },
+  "stop_line": {
+    "points": [[0, 300], [768, 300]],
+    "crossing_direction": "down"
+  },
+  "violations": {"confirm_frames": 3, "min_red_duration_s": 0.5},
+  "congestion": {"low_threshold": 2, "high_threshold": 4, "slow_speed_kmh": 5.0, "min_duration_s": 3.0}
+}

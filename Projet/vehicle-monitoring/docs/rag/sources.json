@@ -1,0 +1,11 @@
+{
+  "_commentaire": "Sources de l'assistant documentaire (RAG). Seuls les chemins listés ici sont indexés. Catégories : technique (documentation du projet), reglementaire (textes officiels fournis par l'équipe, avec leur référence), pedagogique (supports explicatifs). Un dossier est parcouru récursivement (PDF, .md, .txt) ; les fichiers dont le nom commence par « _ » sont ignorés. Les rapports datés (RAPPORT_FINAL.md, AUDIT_FINAL.md, RAPPORT_CORRECTIONS.md) ne sont pas indexés par défaut : ils décrivent des états passés du code et contiennent des affirmations périmées ; le README décrit l'état actuel.",
+  "sources": [
+    {"path": "README.md", "category": "technique", "title": "README du projet"},
+    {"path": "docs/RAG.md", "category": "technique", "title": "Assistant documentaire (RAG)"},
+    {"path": "docs/EXPLICABILITE.md", "category": "technique", "title": "Explicabilité des décisions"},
+    {"path": "docs/rag/technique", "category": "technique"},
+    {"path": "docs/rag/reglementaire", "category": "reglementaire"},
+    {"path": "docs/rag/pedagogique", "category": "pedagogique"}
+  ]
+}

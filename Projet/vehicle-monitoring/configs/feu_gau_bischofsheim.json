@@ -1,0 +1,14 @@
+{
+  "_commentaire": "Scene : videos/input/feu_gau_bischofsheim.webm (Wikimedia Commons, CC0, voir docs/VIDEOS_TEST.md). Rue de village avec un VRAI feu tricolore face a la camera et sa ligne d'arret. Camera tenue a la main (derive jusqu'a 32 px) : ROI elargie, ligne d'arret approximative. Plages HSV propres a cette scene (la lampe rouge apparait orangee au coeur) ; le vert n'est jamais visible allume dans l'extrait (etat 'inconnu'). Aucune reference metrique et camera mobile : PAS de calibration, aucune vitesse.",
+  "line_y": 760,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "hsv",
+    "roi": [1130, 440, 1195, 535],
+    "hsv_ranges": {"red": [[0, 12], [165, 179]], "yellow": [[24, 35]], "green": [[40, 95]]},
+    "min_ratio": 0.012
+  },
+  "stop_line": {"points": [[580, 780], [905, 820]], "crossing_direction": "up"},
+  "violations": {"confirm_frames": 3, "min_red_duration_s": 0.5, "allowed_directions": ["up"]},
+  "congestion": {"low_threshold": 3, "high_threshold": 6, "slow_speed_kmh": 10.0, "min_duration_s": 5.0}
+}

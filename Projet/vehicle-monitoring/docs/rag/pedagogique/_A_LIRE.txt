@@ -1,0 +1,6 @@
+Dossier des documents PÉDAGOGIQUES ou explicatifs de l'assistant (RAG) :
+supports de cours, cahier des charges du projet, fiches explicatives.
+
+Il est vide à la livraison (le cahier des charges n'est pas dans le dépôt).
+Déposer ici les PDF ou textes voulus, puis reconstruire l'index.
+Les fichiers dont le nom commence par « _ » ne sont pas indexés.

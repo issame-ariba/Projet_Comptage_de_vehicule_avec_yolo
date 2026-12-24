@@ -1,0 +1,18 @@
+modèles proposés : ['Celui de la configuration (models/best.pt par défaut)', 'models/best.pt — best.pt', 'models/best_5classes_v1.pt — 5 classes, dataset v2 (essai du 24/12/2026, à valider)']
+préférence : models/best_5classes_v1.pt | Modèle de détection : models/best_5classes_v1.pt (appliqué à la prochaine analyse).
+note des classes : Modèle 5 classes (best_5classes_v1.pt) : bus, car, motorbike, truck, bicycle. Classe vélo apprise sur 207 boîtes seulement (COCO + vidéos) : vélos encore peu fiables.
+Tioumen (modèle 5 classes) : Analyse n°1 terminée : 913 images, 16 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_0001
+note des classes (best.pt) : Classes du modèle de l'équipe (best.pt) : bus, car, motorbik
+Lysaker (best.pt) : Analyse n°2 terminée : 912 images, 45 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_0002  ⚠ 3 double(s) comptage(s) possible(s) : voir Historique.
+qualité tableau de bord : 3 | double(s) comptage(s) possible(s) (paires d'ID superposées, à vérifier) • 4 paire(s) suspecte(s) au total • 1 double(s) évité(s) par la garde
+historique : ('2', '2026-12-24 21:49:34', 'trafic_dense_e18_lysaker.mp4', 'terminée', '912', '45', 'off', 'absente', '0', '4 paire(s), 3 compt. x2, 1 évité(s)')
+historique : ('1', '2026-12-24 21:47:48', 'intersection_tioumen.mp4', 'terminée', '913', '16', 'off', 'absente', '0', '12 paire(s)')
+doubles évités (Lysaker) : {'463': {'frame': 895, 'rule': 'R1 boîte géante éphémère', 'duplicate_of': 436, 'age_frames': 2, 'covered': 1.0}}
+XAI : ["  • Comptage : NON compté : franchissement à l'image 895 écarté comme double de l'ID 436 (R1 boîte géante éphémère)  [garde anti-double comptage (membre 4, src/count_guard.py)]"]
+exports : ['export_evenements.csv (193 o)', 'export_vehicules.csv (5862 o)', 'rapport.pdf (50333 o)']
+RAG : 1. FAITS — données enregistrées par le système (SQLite, tracks.csv) |  | Analyse n° 2 — trafic_dense_e18_lysaker.mp4 | =========================================== |  | Informations observées : |   • Statut : terminée  [historique SQLite (analyses)] |   • Images traitées : 912 / 912  [historique SQLite (analyses)] |  | Valeurs calculées : |   • Véhicules comptés (ligne de comptage) : 45  [VehicleTrackerCounter (membre
+arrêt : Analyse n°3 arrêtée : 62 images, 0 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_0003
+_on_close a rendu la main en 0.16 s
+thread d'analyse encore actif : False
+boîtes info / erreur / question : 3 [] 1
+exceptions non levables (Tk/threads) : aucune | exceptions de threads : aucune
