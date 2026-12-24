@@ -1,5 +1,9 @@
 """Interface graphique Tkinter (membre 4, F01/F10/F11/F13).
 
+Application à navigation latérale (thème sombre, ``src/ui_theme.py``) :
+Tableau de bord, Supervision vidéo, Infractions et événements, Historique,
+Assistant RAG, Explicabilité, Paramètres.
+
 Architecture :
 - ``AnalysisController`` (sans widget, testable) lance ``AnalysisSession.run``
   dans un thread secondaire et récupère ses résultats par une file de messages
@@ -16,6 +20,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import traceback
 from pathlib import Path
@@ -23,22 +28,38 @@ from tkinter import filedialog, messagebox, ttk
 
 import cv2
 
-from .main import PROJECT_ROOT, AnalysisError, AnalysisSession, speed_display_allowed
+from .main import (PROJECT_ROOT, SPEED_ALERTS_INDICATIVE, SPEED_ALERTS_OFF, SPEED_MODE_MASKED,
+                   SPEED_MODE_UNVERIFIED, SPEED_MODE_VERIFIED, AnalysisError, AnalysisSession,
+                   speed_display_mode)
 from config import ConfigError, load_config, resolve_path
 
+from . import app_settings
 from . import statistics as stats
+from . import ui_theme as theme
 from .database import Database
+from .scenes import SceneCatalogError, config_warning, load_scenes, same_path, scenes_for_video
 from .traffic_light import STATE_LABELS_FR, ManualTrafficLight
-from .violations import EVENT_LABELS_FR
+from .ui_player import VideoPlayer
+from .violations import (CONGESTION, EVENT_LABELS_FR, RED_LIGHT, SPEEDING, SPEEDING_INDICATIVE,
+                         WRONG_WAY)
 
 LOG_PATH = PROJECT_ROOT / "results" / "logs" / "app.log"
 DISCLAIMER = ("Les alertes sont des événements POTENTIELS à vérifier par un humain ; "
               "elles ne constituent pas des constats officiels.")
-LIGHT_HEX = {"red": "#d62828", "yellow": "#f4a100", "green": "#2a9d3c", "unknown": "#8d8d8d"}
-CONGESTION_HEX = {"fluide": "#2a9d3c", "modérée": "#f4a100", "dense": "#d62828"}
-DIRECTION_FR = {"down": "vers le bas", "up": "vers le haut", None: "—"}
-BG, PANEL, ACCENT, TEXT = "#eef1f5", "#ffffff", "#1d3557", "#1f2933"
-SHORT_LABELS = {"red_light": "Feu rouge", "speeding": "Excès de vitesse", "congestion": "Congestion"}
+LIGHT_HEX = theme.LIGHT_HEX
+CONGESTION_HEX = theme.CONGESTION_HEX
+DIRECTION_FR = {"down": "vers le bas", "up": "vers le haut", "left": "vers la gauche",
+                "right": "vers la droite", None: "—"}
+BG, PANEL, ACCENT, TEXT = theme.BG, theme.PANEL, theme.ACCENT, theme.TEXT
+SHORT_LABELS = {"red_light": "Feu rouge", "speeding": "Excès de vitesse",
+                "speeding_indicative": "Vitesse indicative", "congestion": "Congestion",
+                "wrong_way": "Contresens"}
+# couleurs des lignes d'alerte (même code que la vidéo annotée)
+EVENT_ROW_COLORS = {WRONG_WAY: "#f87171", SPEEDING: "#e879f9", SPEEDING_INDICATIVE: "#fbbf24",
+                    RED_LIGHT: "#fb7185"}
+WRONG_WAY_BANNER_BG, SPEEDING_BANNER_BG, INDICATIVE_BANNER_BG = "#b91c1c", "#a21caf", "#b45309"
+VIDEO_FILETYPES = [("Vidéos", "*.mp4 *.webm *.avi *.mov *.mkv"), ("Tous les fichiers", "*.*")]
+MANUAL_SCENE = "— sélection manuelle —"
 
 
 def _logger():
@@ -55,24 +76,137 @@ def _logger():
 SPEED_MASKED = "masquée"
 SPEEDING_UNVERIFIED_NOTE = ("Excès de vitesse : fondés sur des vitesses estimées NON validées "
                             "(calibration non vérifiée). Indicatifs uniquement, non fiables.")
+SPEEDING_INDICATIVE_NOTE = ("« Vitesse indicative » : dépassement estimé avec une calibration NON "
+                            "vérifiée. Ce ne sont PAS des excès de vitesse constatés.")
+SPEED_ALERTS_OFF_NOTE = ("Alertes de vitesse désactivées (calibration non vérifiée, "
+                         "speed.unverified_alerts = \"off\") ; estimations conservées dans les exports.")
 
 
-def fmt_speed(value, shown=True):
-    """km/h formatés ; ``shown=False`` (calibration non validée) -> « masquée »."""
+def speed_alert_note(state):
+    """Avertissement du panneau des alertes selon la politique des alertes de vitesse."""
+    mode = state.get("speed_alert_mode")
+    if mode == SPEED_ALERTS_INDICATIVE:
+        return SPEEDING_INDICATIVE_NOTE
+    if mode == SPEED_ALERTS_OFF:
+        return SPEED_ALERTS_OFF_NOTE
+    if mode is None and state.get("speed_available") and not state.get("calibration_verified"):
+        return SPEEDING_UNVERIFIED_NOTE     # état sans politique (compatibilité)
+    return ""
+
+
+def event_details(event):
+    """Détails d'un événement (dict en mémoire ou ligne SQLite avec details_json)."""
+    d = event.get("details")
+    if isinstance(d, dict):
+        return d
+    try:
+        return json.loads(event.get("details_json") or "{}")
+    except (TypeError, ValueError):
+        return {}
+
+
+def event_detail_text(event, mode=SPEED_MODE_VERIFIED):
+    """Résumé lisible : vitesse/seuil, sens observé/autorisé... Les km/h suivent
+    le mode d'affichage (masqués si la calibration n'est pas validée)."""
+    d, etype = event_details(event), event.get("event_type")
+    if etype == WRONG_WAY:
+        return (f"observé {DIRECTION_FR.get(d.get('observed_direction'), d.get('observed_direction'))}"
+                f" / autorisé {DIRECTION_FR.get(d.get('expected_direction'), d.get('expected_direction'))}"
+                f" ({d.get('lane', '?')})")
+    if etype in (SPEEDING, SPEEDING_INDICATIVE):
+        limit, margin = event.get("speed_limit_kmh"), d.get("margin_kmh") or 0
+        if mode == SPEED_MODE_MASKED:
+            text = "km/h masqués (calibration non validée)"
+        else:
+            threshold = None if limit is None else limit + margin
+            text = (f"{fmt_speed_mode(event.get('speed_kmh'), mode)} > seuil "
+                    f"{fmt_speed_mode(threshold, mode)} km/h")
+            if limit is not None:
+                text += (f" (limite{' DEMO' if d.get('demo_limit') else ''} {limit:g}"
+                         f" + marge {margin:g})")
+        if d.get("smoothing_window", 1) > 1:
+            text += f" (médiane {d['smoothing_window']})"
+        return text
+    if etype == RED_LIGHT:
+        return f"sens {DIRECTION_FR.get(d.get('direction'), d.get('direction') or '—')}"
+    if "duration_s" in d:
+        return f"durée {d['duration_s']} s"
+    return ""
+
+
+def fmt_speed(value, shown=True, verified=True):
+    """km/h formatés : ``shown=False`` -> « masquée » ; affichée mais non
+    vérifiée (``verified=False``) -> valeur suivie de « * » (estimation non validée)."""
     if value is None:
         return "—"
-    return f"{value:.1f}" if shown else SPEED_MASKED
+    if not shown:
+        return SPEED_MASKED
+    return f"{value:.1f}" if verified else f"{value:.1f}*"
 
 
-def analysis_shows_kmh(analysis):
-    """Règle d'affichage appliquée à une analyse enregistrée (historique)."""
+def fmt_speed_mode(value, mode):
+    """``fmt_speed`` selon un mode d'affichage (masked / unverified / verified)."""
+    return fmt_speed(value, mode != SPEED_MODE_MASKED, mode == SPEED_MODE_VERIFIED)
+
+
+def analysis_speed_mode(analysis):
+    """Mode d'affichage des km/h d'une analyse enregistrée (historique, statistiques)."""
     try:
         cfg = json.loads(analysis.get("config_json") or "null")
     except ValueError:
         cfg = None
     if cfg:
-        return speed_display_allowed(cfg)
-    return analysis.get("calibration_status") == "verified"
+        return speed_display_mode(cfg)
+    return SPEED_MODE_VERIFIED if analysis.get("calibration_status") == "verified" else SPEED_MODE_MASKED
+
+
+def analysis_shows_kmh(analysis):
+    """True si les km/h d'une analyse enregistrée peuvent être affichés."""
+    return analysis_speed_mode(analysis) != SPEED_MODE_MASKED
+
+
+NATURE_CALIBRATED = "Mesure calibrée"
+NATURE_ESTIMATE = "Estimation"
+NATURE_SIMULATION = "Simulation"
+NATURE_CONTROLLED = "Séquence contrôlée"
+NATURE_DETECTION = "Détection"
+NATURE_CHOICES = ("Toutes", NATURE_DETECTION, NATURE_CALIBRATED, NATURE_ESTIMATE,
+                  NATURE_SIMULATION, NATURE_CONTROLLED)
+
+
+def event_nature(event, analysis=None, controlled_videos=()):
+    """Nature d'un événement, pour ne jamais présenter une estimation ou une
+    simulation comme un fait établi :
+
+    - feu rouge avec feu SIMULÉ (mode schedule / manual) -> « Simulation » ;
+    - excès de vitesse d'une analyse à calibration vérifiée -> « Mesure calibrée » ;
+    - vitesse indicative, ou excès enregistré avec une calibration NON vérifiée
+      (anciennes analyses) -> « Estimation » ;
+    - vidéo d'une scène CONTRÔLÉE (ex. A40 lue à l'envers) -> « Séquence contrôlée » ;
+    - sinon « Détection » (alerte potentielle à vérifier)."""
+    etype = event.get("event_type")
+    analysis = analysis or {}
+    video = analysis.get("video_path")
+    if video and any(same_path(video, v) for v in controlled_videos):
+        return NATURE_CONTROLLED
+    if etype == RED_LIGHT and analysis.get("light_mode") in ("schedule", "manual"):
+        return NATURE_SIMULATION
+    if etype == SPEEDING_INDICATIVE:
+        return NATURE_ESTIMATE
+    if etype == SPEEDING:
+        return NATURE_CALIBRATED if analysis.get("calibration_status") == "verified" else NATURE_ESTIMATE
+    return NATURE_DETECTION
+
+
+def analysis_quality(analysis):
+    """Diagnostic ``quality.json`` d'une analyse (dict vide s'il n'existe pas)."""
+    tracks = (analysis or {}).get("tracks_csv")
+    if not tracks:
+        return {}
+    try:
+        return json.loads((resolve_path(tracks).parent / "quality.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def fmt_time(t):
@@ -89,6 +223,7 @@ class AnalysisController:
         self.session_factory = session_factory
         self.messages = queue.Queue()
         self.stop_event = threading.Event()
+        self.pause_event = threading.Event()        # posé = analyse en pause
         self.thread = None
         self.session = None
         self._lock = threading.Lock()
@@ -101,6 +236,7 @@ class AnalysisController:
         if self.is_running():
             raise RuntimeError("Une analyse est déjà en cours.")
         self.stop_event.clear()
+        self.pause_event.clear()
         self._latest = None
         self.session = self.session_factory(video_path, cfg, **session_kwargs)
         self.thread = threading.Thread(target=self._worker, name="analyse", daemon=True)
@@ -109,6 +245,18 @@ class AnalysisController:
 
     def stop(self):
         self.stop_event.set()
+        self.pause_event.clear()
+
+    def pause(self):
+        if self.is_running():
+            self.pause_event.set()
+
+    def resume(self):
+        self.pause_event.clear()
+
+    @property
+    def paused(self):
+        return self.pause_event.is_set() and self.is_running()
 
     def join(self, timeout=None):
         if self.thread:
@@ -120,6 +268,9 @@ class AnalysisController:
             self._latest = (frame, state)
         if state.get("new_events"):
             self.messages.put(("events", state["new_events"]))
+        # pause : le thread d'analyse attend ici (l'arrêt reste immédiat)
+        while self.pause_event.is_set() and not self.stop_event.is_set():
+            time.sleep(0.05)
 
     def _worker(self):
         log = _logger()
@@ -158,6 +309,18 @@ def _enable_windows_dpi_awareness():
             pass
 
 
+PAGES = (("dashboard", "Tableau de bord", "dashboard"),
+         ("supervision", "Supervision vidéo", "video"),
+         ("events", "Infractions et événements", "events"),
+         ("history", "Historique", "history"),
+         ("assistant", "Assistant RAG", "assistant"),
+         ("explain", "Explicabilité", "explain"),
+         ("settings", "Paramètres", "settings"))
+ANALYSIS_STATUS_FR = {"completed": "terminée", "stopped": "arrêtée", "error": "en erreur",
+                      "running": "en cours"}
+ALL_ANALYSES = "Toutes les analyses"
+
+
 class TrafficApp(tk.Tk):
     POLL_MS = 40
 
@@ -166,256 +329,783 @@ class TrafficApp(tk.Tk):
         super().__init__()
         self.title("Surveillance intelligente du trafic routier")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        self.geometry(f"{min(1500, int(sw * 0.95))}x{min(950, int(sh * 0.9))}+10+10")
-        self.minsize(min(1100, sw - 40), min(700, sh - 80))
+        self.geometry(f"{min(1600, int(sw * 0.95))}x{min(980, int(sh * 0.9))}+10+10")
+        self.minsize(min(1180, sw - 40), min(720, sh - 80))
         if sys.platform == "win32":
             self.state("zoomed")
-        self.configure(bg=BG)
+        self.fonts = theme.apply_theme(self)
+        self.settings = app_settings.load()
         self.controller = AnalysisController()
         self.config_var = tk.StringVar(value=str(config_path or PROJECT_ROOT / "config.json"))
         self.video_var = tk.StringVar(value=str(video_path or ""))
-        self.status_var = tk.StringVar(value="Prêt. Sélectionnez une vidéo puis cliquez sur « Lancer ».")
+        self.scene_var = tk.StringVar(value=MANUAL_SCENE)
+        self.selection_var = tk.StringVar(value="")
+        self.scene_usage_var = tk.StringVar(value="")
+        try:
+            self.scenes = load_scenes()
+            self._scene_error = None
+        except SceneCatalogError as exc:
+            self.scenes, self._scene_error = [], str(exc)
+        self.status_var = tk.StringVar(value="Prêt. Choisissez une scène ou une vidéo dans "
+                                             "« Supervision vidéo » puis lancez l'analyse.")
         self._photo = None
         self._capture_photo = None
         self._current_analysis = None
-        self._show_kmh = False
-        self._style()
+        self._speed_mode = SPEED_MODE_MASKED
+        self._mode = "idle"                     # idle / analysis / replay
+        self._fullscreen = False
+        self._events = {}
+        self._analyses = {}
+        self.player = VideoPlayer(self, self._show_frame, self._on_player_update)
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Escape>", lambda e: self.toggle_fullscreen(False))
+        self.bind("<F11>", lambda e: self.toggle_fullscreen())
+        self.video_var.trace_add("write", lambda *_: self._update_selection_info())
+        self.config_var.trace_add("write", lambda *_: self._update_selection_info())
+        self._update_selection_info()
         self._poll_job = self.after(self.POLL_MS, self._poll)
         self.refresh_history()
-
-    # ------------------------------------------------------------ style
-    def _style(self):
-        s = ttk.Style(self)
-        s.theme_use("clam")
-        s.configure(".", background=BG, foreground=TEXT, font=("Segoe UI", 10))
-        s.configure("Panel.TFrame", background=PANEL)
-        s.configure("Panel.TLabel", background=PANEL)
-        s.configure("Header.TFrame", background=ACCENT)
-        s.configure("Header.TLabel", background=ACCENT, foreground="white", font=("Segoe UI", 15, "bold"))
-        s.configure("Sub.TLabel", background=ACCENT, foreground="#cfd8e3", font=("Segoe UI", 9))
-        s.configure("KpiTitle.TLabel", background=PANEL, foreground="#52606d", font=("Segoe UI", 9))
-        s.configure("KpiValue.TLabel", background=PANEL, foreground=ACCENT, font=("Segoe UI", 20, "bold"))
-        s.configure("Section.TLabel", background=PANEL, foreground=ACCENT, font=("Segoe UI", 11, "bold"))
-        s.configure("Warn.TLabel", background=BG, foreground="#9a3412", font=("Segoe UI", 9, "italic"))
-        s.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), foreground="white", background="#2a9d3c")
-        s.map("Accent.TButton", background=[("disabled", "#a7c4ad"), ("active", "#23863a")])
-        s.configure("Stop.TButton", font=("Segoe UI", 10, "bold"), foreground="white", background="#d62828")
-        s.map("Stop.TButton", background=[("disabled", "#e0a3a3"), ("active", "#b81f1f")])
-        s.configure("Treeview", rowheight=24, fieldbackground=PANEL, background=PANEL)
-        s.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
-        s.configure("TNotebook.Tab", padding=(14, 6), font=("Segoe UI", 10))
+        self.refresh_stats(interactive=False)
+        theme.enable_dark_title_bar(self)
 
     # ------------------------------------------------------------ helpers
-    @staticmethod
-    def _tree(parent, columns, widths, height=8):
+    def _tree(self, parent, columns, widths, height=8, hscroll=False):
         frame = ttk.Frame(parent, style="Panel.TFrame")
         tree = ttk.Treeview(frame, columns=[c for c, _ in columns], show="headings", height=height)
         for (cid, title), w in zip(columns, widths):
             tree.heading(cid, text=title)
-            tree.column(cid, width=w, anchor="center", stretch=True)
+            tree.column(cid, width=w, minwidth=40, anchor="center", stretch=not hscroll)
         sb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=sb.set)
-        tree.pack(side="left", fill="both", expand=True)
+        if hscroll:
+            hsb = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+            tree.configure(xscrollcommand=hsb.set)
+            hsb.pack(side="bottom", fill="x")
         sb.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
+        tree.tag_configure("odd", background=theme.PANEL)
+        tree.tag_configure("even", background="#0f1a2b")
         return frame, tree
 
-    def _kpi(self, parent, title, col):
-        box = ttk.Frame(parent, style="Panel.TFrame", padding=(10, 6))
-        box.grid(row=0, column=col, sticky="nsew", padx=4, pady=4)
-        ttk.Label(box, text=title, style="KpiTitle.TLabel").pack(anchor="w")
+    def _card(self, parent, title=None, padding=14):
+        """Carte : cadre fin + fond de panneau ; retourne le contenu (ttk.Frame)."""
+        outer = tk.Frame(parent, bg=theme.PANEL, highlightthickness=1,
+                         highlightbackground=theme.BORDER, highlightcolor=theme.BORDER)
+        inner = ttk.Frame(outer, style="Panel.TFrame", padding=padding)
+        inner.pack(fill="both", expand=True)
+        if title:
+            ttk.Label(inner, text=title, style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+        inner.outer = outer
+        return inner
+
+    def _kpi(self, parent, title, col, row=0, sub=False):
+        box = self._card(parent, padding=(14, 10))
+        box.outer.grid(row=row, column=col, sticky="nsew", padx=5, pady=5)
+        ttk.Label(box, text=title.upper(), style="KpiTitle.TLabel").pack(anchor="w")
         var = tk.StringVar(value="—")
         label = ttk.Label(box, textvariable=var, style="KpiValue.TLabel")
         label.pack(anchor="w")
+        if sub:
+            sub_var = tk.StringVar(value="")
+            ttk.Label(box, textvariable=sub_var, style="Muted.TLabel", wraplength=230,
+                      justify="left").pack(anchor="w")
+            return var, label, sub_var
         return var, label
+
+    def _page(self, key, title, subtitle=""):
+        """Page du notebook (onglets masqués) : en-tête + zone d'actions à droite."""
+        frame = ttk.Frame(self.notebook, padding=(24, 18, 24, 10))
+        self.notebook.add(frame, text=f"  {title}  ")
+        self.pages[key] = frame
+        head = ttk.Frame(frame)
+        head.pack(fill="x", pady=(0, 12))
+        ttk.Label(head, text=title, style="PageTitle.TLabel").grid(row=0, column=0, sticky="w")
+        actions = ttk.Frame(head)
+        actions.grid(row=0, column=1, sticky="e")
+        var = tk.StringVar(value=subtitle)
+        ttk.Label(head, textvariable=var, style="PageMuted.TLabel", wraplength=1200,
+                  justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        head.columnconfigure(0, weight=1)
+        frame.subtitle, frame.actions = var, actions
+        return frame
+
+    def _button(self, parent, text, command, icon=None, style="TButton", **kw):
+        glyph = self.fonts.glyph(icon) if icon else ""
+        return ttk.Button(parent, text=(f"{glyph}  {text}" if glyph and text else glyph or text),
+                          command=command, style=style, **kw)
+
+    @staticmethod
+    def _stripe(tree):
+        for i, iid in enumerate(tree.get_children()):
+            tags = [t for t in tree.item(iid, "tags") if t not in ("odd", "even")]
+            tree.item(iid, tags=tags + ["even" if i % 2 else "odd"])
 
     # ------------------------------------------------------------ layout
     def _build(self):
-        header = ttk.Frame(self, style="Header.TFrame", padding=(16, 8))
-        header.pack(fill="x")
-        ttk.Label(header, text="Surveillance intelligente du trafic routier", style="Header.TLabel").pack(anchor="w")
-        ttk.Label(header, text="Détection YOLO • Suivi ByteTrack • Comptage • Vitesse • Feux • Infractions potentielles",
-                  style="Sub.TLabel").pack(anchor="w")
-        # barre d'état placée AVANT le notebook : elle reste toujours visible
-        bar = ttk.Frame(self, padding=(10, 2))
+        self.pages = {}
+        self._build_sidebar()
+        main = ttk.Frame(self)
+        main.pack(side="left", fill="both", expand=True)
+        self.main_area = main
+        bar = tk.Frame(main, bg=theme.SIDEBAR, highlightthickness=1,
+                       highlightbackground=theme.BORDER)
         bar.pack(fill="x", side="bottom")
-        ttk.Label(bar, text=DISCLAIMER, style="Warn.TLabel").pack(side="top", anchor="w")
-        ttk.Label(bar, textvariable=self.status_var).pack(side="top", anchor="w")
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=6)
+        self.status_bar = bar
+        tk.Label(bar, textvariable=self.status_var, bg=theme.SIDEBAR, fg=theme.TEXT,
+                 font=self.fonts.small, anchor="w").pack(side="left", padx=14, pady=5)
+        tk.Label(bar, text=DISCLAIMER, bg=theme.SIDEBAR, fg=theme.MUTED, font=self.fonts.small,
+                 anchor="e").pack(side="right", padx=14)
+        self.notebook = ttk.Notebook(main, style="Pages.TNotebook")
+        self.notebook.pack(fill="both", expand=True)
+        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._sync_nav())
         self._build_dashboard()
-        self._build_vehicles()
+        self._build_supervision()
+        self._build_events()
         self._build_history()
-        self._build_stats()
+        # Assistant RAG et Explicabilité (src/interface_xai.py)
+        from .interface_xai import AssistantTab, ExplainTab
+        self.assistant_tab = AssistantTab(self)
+        self.pages["assistant"] = self.assistant_tab.frame
+        self.explain_tab = ExplainTab(self)
+        self.pages["explain"] = self.explain_tab.frame
+        from .ui_settings import SettingsPage
+        self.settings_page = SettingsPage(self)
+        self.pages["settings"] = self.settings_page.frame
+        self.show_page("supervision")
 
-    def _build_dashboard(self):
-        tab = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(tab, text="  Tableau de bord  ")
-        controls = ttk.Frame(tab, style="Panel.TFrame", padding=8)
-        controls.pack(fill="x")
-        ttk.Label(controls, text="Vidéo :", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Entry(controls, textvariable=self.video_var, width=70).grid(row=0, column=1, sticky="we", padx=4)
-        ttk.Button(controls, text="Parcourir…", command=self.choose_video).grid(row=0, column=2, padx=2)
-        ttk.Label(controls, text="Configuration :", style="Panel.TLabel").grid(row=1, column=0, sticky="w")
-        ttk.Entry(controls, textvariable=self.config_var, width=70).grid(row=1, column=1, sticky="we", padx=4)
-        ttk.Button(controls, text="Parcourir…", command=self.choose_config).grid(row=1, column=2, padx=2)
-        self.start_btn = ttk.Button(controls, text="▶  Lancer l'analyse", style="Accent.TButton",
-                                    command=self.start_analysis)
-        self.start_btn.grid(row=0, column=3, rowspan=2, padx=(14, 4), ipady=8, sticky="ns")
-        self.stop_btn = ttk.Button(controls, text="■  Arrêter", style="Stop.TButton",
-                                   command=self.stop_analysis, state="disabled")
-        self.stop_btn.grid(row=0, column=4, rowspan=2, padx=4, ipady=8, sticky="ns")
-        controls.columnconfigure(1, weight=1)
-        self.progress = ttk.Progressbar(tab, mode="determinate", maximum=1.0)
-        self.progress.pack(fill="x", pady=(6, 4))
-
-        body = ttk.Frame(tab)
-        body.pack(fill="both", expand=True)
-        left = ttk.Frame(body, style="Panel.TFrame", padding=6)
-        left.pack(side="left", fill="both", expand=True)
-        self.video_label = tk.Label(left, bg="#111", fg="#ddd", text="Aperçu de la vidéo annotée",
-                                    font=("Segoe UI", 12))
-        self.video_label.pack(fill="both", expand=True)
-
-        right = ttk.Frame(body, style="Panel.TFrame", padding=6, width=500)
-        right.pack(side="right", fill="y", padx=(6, 0))
-        right.pack_propagate(False)
-        kpis = ttk.Frame(right, style="Panel.TFrame")
-        kpis.pack(fill="x")
-        for c in range(2):
-            kpis.columnconfigure(c, weight=1)
-        self.kpi_total, _ = self._kpi(kpis, "Véhicules comptés", 0)
-        self.kpi_active, _ = self._kpi(kpis, "Véhicules visibles", 1)
-        kpis2 = ttk.Frame(right, style="Panel.TFrame")
-        kpis2.pack(fill="x")
-        for c in range(2):
-            kpis2.columnconfigure(c, weight=1)
-        self.kpi_light, self.kpi_light_label = self._kpi(kpis2, "État du feu", 0)
-        self.kpi_cong, self.kpi_cong_label = self._kpi(kpis2, "Trafic (congestion)", 1)
-        self.light_info = ttk.Label(right, text="", style="KpiTitle.TLabel")
-        self.light_info.pack(anchor="w", padx=6)
-        self.manual_frame = ttk.Frame(right, style="Panel.TFrame")
-        self.manual_frame.pack(fill="x", pady=2)
-        ttk.Label(self.manual_frame, text="Feu manuel :", style="Panel.TLabel").pack(side="left", padx=4)
-        for state in ("red", "yellow", "green", "unknown"):
-            tk.Button(self.manual_frame, text=STATE_LABELS_FR[state], bg=LIGHT_HEX[state], fg="white",
-                      relief="flat", command=lambda s=state: self.set_manual_light(s)).pack(side="left", padx=2)
-        self.manual_frame.pack_forget()
-
-        ttk.Label(right, text="Comptage par catégorie", style="Section.TLabel").pack(anchor="w", pady=(8, 2))
-        f, self.class_tree = self._tree(right, [("cls", "Catégorie"), ("n", "Comptés")], [200, 100], 4)
-        f.pack(fill="x")
-        self.direction_var = tk.StringVar(value="Sens : —")
-        ttk.Label(right, textvariable=self.direction_var, style="Panel.TLabel").pack(anchor="w", pady=2)
-        self.perf_var = tk.StringVar(value="")
-        ttk.Label(right, textvariable=self.perf_var, style="KpiTitle.TLabel").pack(anchor="w")
-
-        ttk.Label(right, text="Alertes potentielles (à vérifier)", style="Section.TLabel").pack(anchor="w", pady=(8, 2))
-        self.alert_note = tk.StringVar(value="")
-        ttk.Label(right, textvariable=self.alert_note, style="Warn.TLabel",
-                  wraplength=420, justify="left").pack(anchor="w")
-        f, self.alert_tree = self._tree(right, [("t", "Temps"), ("type", "Type"), ("id", "ID"),
-                                                ("cls", "Catégorie"), ("v", "km/h")],
-                                        [70, 150, 40, 80, 55], 9)
-        f.pack(fill="both", expand=True)
-
-    def _build_vehicles(self):
-        tab = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(tab, text="  Véhicules & vitesses  ")
-        self.speed_note = tk.StringVar(value="Les vitesses s'affichent pendant l'analyse si une calibration est configurée.")
-        ttk.Label(tab, textvariable=self.speed_note, style="Warn.TLabel").pack(anchor="w", pady=4)
-        cols = [("id", "ID"), ("cls", "Catégorie"), ("dir", "Sens"), ("counted", "Compté"),
-                ("cur", "Vitesse actuelle (km/h)"), ("max", "Vitesse max"), ("med", "Vitesse médiane"),
-                ("n", "Mesures"), ("first", "Apparition"), ("last", "Dernière vue")]
-        f, self.vehicle_tree = self._tree(tab, cols, [60, 110, 110, 70, 150, 100, 120, 80, 100, 100], 20)
-        f.pack(fill="both", expand=True)
-        self._vehicle_rows = {}
-
-    def _build_history(self):
-        tab = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(tab, text="  Historique  ")
-        top = ttk.Frame(tab, style="Panel.TFrame", padding=6)
-        top.pack(fill="x")
-        ttk.Label(top, text="Analyses enregistrées", style="Section.TLabel").pack(anchor="w")
-        f, self.analysis_tree = self._tree(top, [("id", "N°"), ("date", "Début"), ("video", "Vidéo"),
-                                                 ("status", "Statut"), ("frames", "Images"),
-                                                 ("total", "Comptés"), ("light", "Feu"), ("calib", "Calibration")],
-                                           [50, 150, 330, 90, 80, 80, 90, 100], 6)
-        f.pack(fill="x")
-        self.analysis_tree.bind("<<TreeviewSelect>>", lambda e: self.refresh_events())
-
-        filters = ttk.Frame(tab, padding=(0, 6))
-        filters.pack(fill="x")
-        ttk.Label(filters, text="Type :").pack(side="left")
-        self.filter_type = ttk.Combobox(filters, state="readonly", width=26,
-                                        values=["Tous"] + list(EVENT_LABELS_FR.values()))
-        self.filter_type.current(0)
-        self.filter_type.pack(side="left", padx=4)
-        ttk.Label(filters, text="Catégorie :").pack(side="left")
-        self.filter_class = ttk.Combobox(filters, state="readonly", width=14, values=["Toutes"])
-        self.filter_class.current(0)
-        self.filter_class.pack(side="left", padx=4)
-        ttk.Label(filters, text="Statut :").pack(side="left")
-        self.filter_status = ttk.Combobox(filters, state="readonly", width=12,
-                                          values=["Tous", "à vérifier", "confirmé", "rejeté"])
-        self.filter_status.current(0)
-        self.filter_status.pack(side="left", padx=4)
-        for cb in (self.filter_type, self.filter_class, self.filter_status):
-            cb.bind("<<ComboboxSelected>>", lambda e: self.refresh_events())
-        ttk.Button(filters, text="Actualiser", command=self.refresh_history).pack(side="left", padx=8)
-        ttk.Button(filters, text="Exporter événements CSV", command=self.export_events).pack(side="right", padx=2)
-        ttk.Button(filters, text="Exporter véhicules CSV", command=self.export_vehicles).pack(side="right", padx=2)
-        ttk.Button(filters, text="Ouvrir le dossier de sortie", command=self.open_output_dir).pack(side="right", padx=2)
-
-        body = ttk.Frame(tab)
-        body.pack(fill="both", expand=True)
-        f, self.event_tree = self._tree(body, [("id", "N°"), ("t", "Temps vidéo"), ("type", "Type"),
-                                               ("track", "ID véhicule"), ("cls", "Catégorie"),
-                                               ("v", "Vitesse"), ("lim", "Limite"), ("light", "Feu"),
-                                               ("status", "Statut")],
-                                        [50, 90, 170, 80, 90, 70, 60, 70, 90], 12)
-        f.pack(side="left", fill="both", expand=True)
-        self.event_tree.bind("<<TreeviewSelect>>", lambda e: self.show_capture())
-        side = ttk.Frame(body, style="Panel.TFrame", padding=6, width=380)
-        side.pack(side="right", fill="y", padx=(6, 0))
+    def _build_sidebar(self):
+        side = tk.Frame(self, bg=theme.SIDEBAR, width=272, highlightthickness=0)
+        side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        ttk.Label(side, text="Capture associée", style="Section.TLabel").pack(anchor="w")
-        self.capture_label = tk.Label(side, bg="#222", fg="#ccc", text="Sélectionnez un événement")
-        self.capture_label.pack(fill="both", expand=True, pady=4)
-        row = ttk.Frame(side, style="Panel.TFrame")
-        row.pack(fill="x")
-        ttk.Button(row, text="Marquer confirmé", command=lambda: self.set_review("confirmé")).pack(side="left", padx=2)
-        ttk.Button(row, text="Marquer rejeté", command=lambda: self.set_review("rejeté")).pack(side="left", padx=2)
-        ttk.Button(row, text="À vérifier", command=lambda: self.set_review("à vérifier")).pack(side="left", padx=2)
+        self.sidebar = side
+        brand = tk.Frame(side, bg=theme.SIDEBAR)
+        brand.pack(fill="x", padx=20, pady=(22, 26))
+        tk.Label(brand, text="Surveillance", bg=theme.SIDEBAR, fg=theme.TEXT,
+                 font=(self.fonts.title[0], 16, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(brand, text="du trafic routier", bg=theme.SIDEBAR, fg=theme.ACCENT,
+                 font=(self.fonts.title[0], 13), anchor="w").pack(anchor="w")
+        tk.Label(brand, text="Détection · suivi · vitesse · alertes", bg=theme.SIDEBAR,
+                 fg=theme.MUTED, font=self.fonts.small, anchor="w").pack(anchor="w", pady=(4, 0))
+        self._nav = {}
+        for key, title, icon in PAGES:
+            row = tk.Frame(side, bg=theme.SIDEBAR, cursor="hand2")
+            row.pack(fill="x", padx=10, pady=1)
+            mark = tk.Frame(row, bg=theme.SIDEBAR, width=3)
+            mark.pack(side="left", fill="y")
+            ic = tk.Label(row, text=self.fonts.glyph(icon), bg=theme.SIDEBAR, fg=theme.MUTED,
+                          font=self.fonts.icon, width=2)
+            ic.pack(side="left", padx=(10, 6), pady=9)
+            tx = tk.Label(row, text=title, bg=theme.SIDEBAR, fg=theme.MUTED, font=self.fonts.nav,
+                          anchor="w")
+            tx.pack(side="left", fill="x", expand=True)
+            self._nav[key] = (row, mark, ic, tx)
+            for w in (row, ic, tx):
+                w.bind("<Button-1>", lambda e, k=key: self.show_page(k))
+                w.bind("<Enter>", lambda e, k=key: self._nav_hover(k, True))
+                w.bind("<Leave>", lambda e, k=key: self._nav_hover(k, False))
+        foot = tk.Frame(side, bg=theme.SIDEBAR)
+        foot.pack(side="bottom", fill="x", padx=20, pady=16)
+        self.run_dot = tk.Label(foot, text="●", bg=theme.SIDEBAR, fg=theme.MUTED, font=self.fonts.body)
+        self.run_dot.pack(side="left")
+        self.run_state = tk.StringVar(value="Aucune analyse en cours")
+        tk.Label(foot, textvariable=self.run_state, bg=theme.SIDEBAR, fg=theme.MUTED,
+                 font=self.fonts.small, anchor="w", wraplength=190, justify="left").pack(
+            side="left", padx=6)
 
-    def _build_stats(self):
-        tab = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(tab, text="  Statistiques  ")
-        top = ttk.Frame(tab, padding=(0, 4))
-        top.pack(fill="x")
-        ttk.Label(top, text="Analyse :").pack(side="left")
-        self.stats_analysis = ttk.Combobox(top, state="readonly", width=60)
-        self.stats_analysis.pack(side="left", padx=4)
-        ttk.Label(top, text="Période (s) :").pack(side="left", padx=(10, 0))
+    def _nav_hover(self, key, inside):
+        row, mark, ic, tx = self._nav[key]
+        if key == self._current_page():
+            return
+        bg = theme.HOVER if inside else theme.SIDEBAR
+        for w in (row, mark, ic, tx):
+            w.configure(bg=bg)
+
+    def _current_page(self):
+        current = self.notebook.select() if hasattr(self, "notebook") else ""
+        return next((k for k, f in self.pages.items() if str(f) == current), None)
+
+    def _sync_nav(self):
+        current = self._current_page()
+        for key, (row, mark, ic, tx) in self._nav.items():
+            on = key == current
+            bg = theme.PANEL_2 if on else theme.SIDEBAR
+            for w in (row, ic, tx):
+                w.configure(bg=bg)
+            mark.configure(bg=theme.ACCENT if on else bg)
+            ic.configure(fg=theme.ACCENT if on else theme.MUTED)
+            tx.configure(fg=theme.TEXT if on else theme.MUTED)
+
+    def show_page(self, key):
+        if key in self.pages:
+            self.notebook.select(self.pages[key])
+            self._sync_nav()
+            if key == "dashboard":
+                self.refresh_stats(interactive=False)
+
+    # ------------------------------------------------------------ tableau de bord
+    def _build_dashboard(self):
+        page = self._page("dashboard", "Tableau de bord",
+                          "Synthèse d'une analyse enregistrée : comptages, vitesses, alertes et "
+                          "graphiques calculés sur les données réelles de la base.")
+        self.dashboard_page = page
+        acts = page.actions
+        ttk.Label(acts, text="Analyse", style="PageMuted.TLabel").pack(side="left", padx=(0, 6))
+        self.stats_analysis = ttk.Combobox(acts, state="readonly", width=44)
+        self.stats_analysis.pack(side="left")
+        self.stats_analysis.bind("<<ComboboxSelected>>", lambda e: self.refresh_stats(interactive=False))
+        ttk.Label(acts, text="Période (s)", style="PageMuted.TLabel").pack(side="left", padx=(12, 6))
         self.period_var = tk.IntVar(value=60)
-        ttk.Spinbox(top, from_=5, to=3600, increment=5, textvariable=self.period_var, width=7).pack(side="left", padx=4)
-        ttk.Button(top, text="Afficher", command=self.refresh_stats).pack(side="left", padx=6)
-        ttk.Button(top, text="Exporter statistiques CSV", command=self.export_stats).pack(side="right")
-        self.stats_text = tk.StringVar(value="")
-        ttk.Label(tab, textvariable=self.stats_text, justify="left").pack(anchor="w", pady=4)
-        self.chart_frame = ttk.Frame(tab, style="Panel.TFrame")
+        ttk.Spinbox(acts, from_=5, to=3600, increment=5, textvariable=self.period_var,
+                    width=6).pack(side="left")
+        self._button(acts, "Afficher", self.refresh_stats, "refresh").pack(side="left", padx=(8, 0))
+        self._button(acts, "CSV", self.export_stats, "export").pack(side="left", padx=(8, 0))
+        self._button(acts, "Rapport PDF", self.export_report_pdf, "export").pack(side="left", padx=(8, 0))
+        self._button(acts, "Nouvelle analyse", lambda: self.show_page("supervision"), "play",
+                     style="Accent.TButton").pack(side="left", padx=(8, 0))
+
+        kpis = ttk.Frame(page)
+        kpis.pack(fill="x")
+        for c in range(6):
+            kpis.columnconfigure(c, weight=1, uniform="kpi")
+        self.dash_counted = self._kpi(kpis, "Véhicules comptés", 0, sub=True)
+        self.dash_tracked = self._kpi(kpis, "Véhicules suivis", 1, sub=True)
+        self.dash_speed_mean = self._kpi(kpis, "Vitesse moyenne", 2, sub=True)
+        self.dash_speed_max = self._kpi(kpis, "Vitesse max", 3, sub=True)
+        self.dash_alerts = self._kpi(kpis, "Alertes potentielles", 4, sub=True)
+        self.dash_quality = self._kpi(kpis, "Doublons possibles", 5, sub=True)
+
+        body = ttk.Frame(page)
+        body.pack(fill="both", expand=True, pady=(6, 0))
+        right = ttk.Frame(body, width=420)
+        right.pack(side="right", fill="y", padx=(10, 0))
+        right.pack_propagate(False)
+        charts = self._card(body, "Graphiques", padding=(14, 10))
+        charts.outer.pack(side="left", fill="both", expand=True, padx=5, pady=5)
+        self.chart_frame = ttk.Frame(charts, style="Panel.TFrame")
         self.chart_frame.pack(fill="both", expand=True)
         self._canvas = None
+        recent = self._card(right, "Analyses récentes", padding=(14, 10))
+        recent.outer.pack(fill="x", pady=5)
+        f, self.recent_tree = self._tree(recent, [("id", "N°"), ("video", "Vidéo"),
+                                                  ("status", "Statut"), ("n", "Comptés"),
+                                                  ("ev", "Alertes")], [36, 150, 78, 64, 56], 6)
+        f.pack(fill="x")
+        self.recent_tree.bind("<Double-1>", lambda e: self._open_recent())
+        ttk.Label(recent, text="Double-clic : afficher cette analyse.", style="Muted.TLabel").pack(
+            anchor="w", pady=(4, 0))
+        details = self._card(right, "Détails de l'analyse", padding=(14, 10))
+        details.outer.pack(fill="both", expand=True, pady=5)
+        self.stats_text = tk.StringVar(value="")
+        self.stats_label = ttk.Label(details, textvariable=self.stats_text, style="Muted.TLabel",
+                                     justify="left", wraplength=380)
+        self.stats_label.pack(anchor="nw", fill="x")
+
+    def _open_recent(self):
+        sel = self.recent_tree.selection()
+        if not sel:
+            return
+        aid = int(self.recent_tree.item(sel[0], "values")[0])
+        values = list(self.stats_analysis["values"])
+        match = [i for i, v in enumerate(values) if v.split(" ")[0] == str(aid)]
+        if match:
+            self.stats_analysis.current(match[0])
+            self.refresh_stats(interactive=False)
+
+    # ------------------------------------------------------------ supervision
+    def _build_supervision(self):
+        page = self._page("supervision", "Supervision vidéo",
+                          "Importez une vidéo ou choisissez une scène prête à l'emploi, puis lancez "
+                          "l'analyse : boîtes, ID, classes, vitesses et zones s'affichent en direct.")
+        self.supervision_page = page
+        source = self._card(page, padding=(14, 10))
+        source.outer.pack(fill="x")
+        self.source_card = source.outer
+        ttk.Label(source, text="Scène", style="Panel.TLabel").grid(row=0, column=0, sticky="w", pady=3)
+        self.scene_combo = ttk.Combobox(source, textvariable=self.scene_var, state="readonly",
+                                        values=[MANUAL_SCENE] + [sc.label() for sc in self.scenes])
+        self.scene_combo.grid(row=0, column=1, sticky="we", padx=8)
+        self.scene_combo.bind("<<ComboboxSelected>>",
+                              lambda _e: self.apply_scene(self.scene_combo.current() - 1))
+        ttk.Label(source, textvariable=self.scene_usage_var, style="Muted.TLabel",
+                  wraplength=520, justify="left").grid(row=0, column=2, columnspan=2, sticky="w")
+        ttk.Label(source, text="Vidéo", style="Panel.TLabel").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(source, textvariable=self.video_var).grid(row=1, column=1, columnspan=2,
+                                                            sticky="we", padx=8)
+        self._button(source, "Importer une vidéo…", self.choose_video, "folder").grid(
+            row=1, column=3, sticky="we")
+        ttk.Label(source, text="Configuration", style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(source, textvariable=self.config_var).grid(row=2, column=1, columnspan=2,
+                                                             sticky="we", padx=8)
+        self._button(source, "Choisir…", self.choose_config, "folder").grid(row=2, column=3, sticky="we")
+        self.selection_label = ttk.Label(source, textvariable=self.selection_var, style="Muted.TLabel",
+                                         wraplength=1100, justify="left")
+        self.selection_label.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        source.columnconfigure(1, weight=1)
+        source.columnconfigure(2, weight=1)
+
+        progress_row = ttk.Frame(page)
+        progress_row.pack(fill="x", pady=(10, 6))
+        self.progress = ttk.Progressbar(progress_row, mode="determinate", maximum=1.0)
+        self.progress.pack(side="left", fill="x", expand=True)
+        self.perf_var = tk.StringVar(value="")
+        ttk.Label(progress_row, textvariable=self.perf_var, style="PageMuted.TLabel").pack(
+            side="right", padx=(12, 0))
+
+        self.sup_paned = ttk.Panedwindow(page, orient="horizontal")
+        self.sup_paned.pack(fill="both", expand=True)
+        left = self._card(self.sup_paned, padding=8)
+        self.video_card = left.outer
+        self.sup_paned.add(left.outer, weight=3)
+        # bandeaux d'alerte : rouge = contresens ; magenta = excès (calibration vérifiée) ;
+        # orange = dépassement INDICATIF (calibration non vérifiée, jamais un excès confirmé)
+        banner_font = self.fonts.semibold
+        self.wrong_way_banner = tk.Label(left, text="", bg=WRONG_WAY_BANNER_BG, fg="white",
+                                         font=banner_font, anchor="w", padx=10, pady=4)
+        self.speeding_banner = tk.Label(left, text="", bg=SPEEDING_BANNER_BG, fg="white",
+                                        font=banner_font, anchor="w", padx=10, pady=4)
+        self.indicative_banner = tk.Label(left, text="", bg=INDICATIVE_BANNER_BG, fg="white",
+                                          font=banner_font, anchor="w", padx=10, pady=4)
+        video_head = ttk.Frame(left, style="Panel.TFrame")
+        video_head.pack(side="top", fill="x", pady=(0, 6))
+        self.video_title = tk.StringVar(value="Aperçu")
+        ttk.Label(video_head, textvariable=self.video_title, style="Section.TLabel").pack(side="left")
+        transport = ttk.Frame(left, style="Panel.TFrame")
+        transport.pack(side="bottom", fill="x", pady=(8, 0))
+        self.video_label = tk.Label(left, bg=theme.VIDEO_BG, fg=theme.MUTED,
+                                    text="Aperçu de la vidéo annotée\n\nChoisissez une scène ou "
+                                         "importez une vidéo", font=self.fonts.section)
+        self.video_label.pack(fill="both", expand=True)
+        self._last_video_frame = None
+        self._resize_job = None
+        self.video_label.bind("<Configure>", self._on_video_resize)
+        self.start_btn = self._button(transport, "Lancer l'analyse", self.start_analysis, "play",
+                                      style="Accent.TButton")
+        self.start_btn.pack(side="left")
+        self.pause_btn = self._button(transport, "Pause", self.toggle_pause, "pause")
+        self.pause_btn.pack(side="left", padx=(6, 0))
+        self.pause_btn.state(["disabled"])
+        self.stop_btn = self._button(transport, "Arrêter", self.stop_current, "stop",
+                                     style="Stop.TButton", state="disabled")
+        self.stop_btn.pack(side="left", padx=(6, 0))
+        self.replay_btn = self._button(transport, "Revoir la vidéo annotée",
+                                       lambda: self.replay_analysis(), "replay")
+        self.replay_btn.pack(side="left", padx=(14, 0))
+        self.fullscreen_btn = self._button(video_head, "Plein écran", self.toggle_fullscreen,
+                                           "fullscreen", style="Ghost.TButton")
+        self.fullscreen_btn.pack(side="right")
+        self.layer_vars = {}
+        for key, text in (("zones", "Zones"), ("labels", "Étiquettes"), ("boxes", "Boîtes")):
+            var = tk.BooleanVar(value=self.settings["layers"].get(key, True))
+            self.layer_vars[key] = var
+            ttk.Checkbutton(video_head, text=text, variable=var,
+                            command=self._layers_changed).pack(side="right", padx=8)
+        ttk.Label(video_head, text="Afficher :", style="Muted.TLabel").pack(side="right", padx=(0, 2))
+        seek = ttk.Frame(left, style="Panel.TFrame")
+        self.seek_row = seek
+        self.seek_var = tk.DoubleVar(value=0.0)
+        self.seek_scale = ttk.Scale(seek, from_=0, to=1, variable=self.seek_var,
+                                    command=self._on_seek_drag)
+        self.seek_scale.bind("<ButtonRelease-1>", lambda e: self._seek_release())
+        self.seek_scale.pack(side="left", fill="x", expand=True)
+        self.seek_time = tk.StringVar(value="")
+        ttk.Label(seek, textvariable=self.seek_time, style="Muted.TLabel").pack(side="right", padx=(8, 0))
+        self._seeking = False
+        self.replay_info = tk.StringVar(value="")
+        ttk.Label(seek, textvariable=self.replay_info, style="Muted.TLabel").pack(side="right", padx=8)
+
+        right = ttk.Frame(self.sup_paned, width=460)
+        right.pack_propagate(False)            # largeur fixe : la vidéo prend le reste
+        self.sup_side = right
+        self.sup_paned.add(right, weight=0)
+        kpis = ttk.Frame(right)
+        kpis.pack(fill="x")
+        for c in range(2):
+            kpis.columnconfigure(c, weight=1, uniform="k")
+        self.kpi_total, _ = self._kpi(kpis, "Véhicules comptés", 0)
+        self.kpi_active, _ = self._kpi(kpis, "Véhicules visibles", 1)
+        self.kpi_light, self.kpi_light_label = self._kpi(kpis, "État du feu", 0, row=1)
+        self.kpi_cong, self.kpi_cong_label = self._kpi(kpis, "Trafic", 1, row=1)
+        info = self._card(right, padding=(14, 8))
+        info.outer.pack(fill="x", padx=5, pady=5)
+        self.light_info = ttk.Label(info, text="", style="Muted.TLabel", wraplength=420, justify="left")
+        self.light_info.pack(anchor="w")
+        self.manual_frame = ttk.Frame(info, style="Panel.TFrame")
+        self.manual_frame.pack(fill="x", pady=2)
+        ttk.Label(self.manual_frame, text="Feu manuel :", style="Panel.TLabel").pack(side="left", padx=(0, 4))
+        for state in ("red", "yellow", "green", "unknown"):
+            tk.Button(self.manual_frame, text=STATE_LABELS_FR[state], bg=LIGHT_HEX[state],
+                      fg="#0b1220", activebackground=LIGHT_HEX[state], relief="flat", padx=8,
+                      font=self.fonts.small, command=lambda s=state: self.set_manual_light(s)).pack(
+                side="left", padx=2)
+        self.manual_frame.pack_forget()
+        self.direction_var = tk.StringVar(value="Sens : —")
+        ttk.Label(info, textvariable=self.direction_var, style="Panel.TLabel").pack(anchor="w", pady=(2, 0))
+
+        tabs = ttk.Notebook(right)
+        tabs.pack(fill="both", expand=True, padx=5, pady=5)
+        self.side_tabs = tabs
+        alerts = ttk.Frame(tabs, style="Panel.TFrame", padding=8)
+        tabs.add(alerts, text="Alertes")
+        self.alert_note = tk.StringVar(value="")
+        self.alert_note_label = ttk.Label(alerts, textvariable=self.alert_note, style="PanelWarn.TLabel",
+                                          wraplength=430, justify="left")
+        self.alert_note_label.pack(anchor="w")
+        f, self.alert_tree = self._tree(alerts, [("t", "Temps"), ("type", "Type"), ("id", "ID"),
+                                                 ("cls", "Catégorie"), ("v", "km/h"),
+                                                 ("detail", "Détail")],
+                                        [70, 120, 40, 70, 60, 260], 8, hscroll=True)
+        for etype, color in EVENT_ROW_COLORS.items():
+            self.alert_tree.tag_configure(etype, foreground=color)
+        f.pack(fill="both", expand=True, pady=(4, 0))
+        vehicles = ttk.Frame(tabs, style="Panel.TFrame", padding=8)
+        tabs.add(vehicles, text="Véhicules et vitesses")
+        self.speed_note = tk.StringVar(
+            value="Les vitesses s'affichent pendant l'analyse si une calibration est configurée.")
+        ttk.Label(vehicles, textvariable=self.speed_note, style="PanelWarn.TLabel", wraplength=430,
+                  justify="left").pack(anchor="w")
+        cols = [("id", "ID"), ("cls", "Catégorie"), ("dir", "Sens"), ("counted", "Compté"),
+                ("cur", "Vitesse actuelle"), ("max", "Max"), ("med", "Médiane"),
+                ("n", "Mesures"), ("first", "Apparition"), ("last", "Dernière vue")]
+        f, self.vehicle_tree = self._tree(vehicles, cols, [45, 75, 90, 60, 110, 70, 75, 65, 80, 85],
+                                          10, hscroll=True)
+        f.pack(fill="both", expand=True, pady=(4, 0))
+        self._vehicle_rows = {}
+        classes = ttk.Frame(tabs, style="Panel.TFrame", padding=8)
+        tabs.add(classes, text="Catégories")
+        f, self.class_tree = self._tree(classes, [("cls", "Catégorie"), ("n", "Comptés")], [200, 100], 6)
+        f.pack(fill="both", expand=True)
+
+    def _on_video_resize(self, _event):
+        """Redessine la dernière image à la nouvelle taille (plein écran, fenêtre)."""
+        if self._last_video_frame is None:
+            return
+        if self._resize_job is not None:
+            self.after_cancel(self._resize_job)
+        self._resize_job = self.after(80, self._redraw_video)
+
+    def _redraw_video(self):
+        self._resize_job = None
+        if self._last_video_frame is not None:
+            self._show_frame(self._last_video_frame)
+
+    def _layers_changed(self):
+        layers = {k: bool(v.get()) for k, v in self.layer_vars.items()}
+        self.settings["layers"] = layers
+        app_settings.save(self.settings)
+        session = self.controller.session
+        if session is not None and self.controller.is_running():
+            session.display_layers = dict(layers)
+
+    # ------------------------------------------------------------ infractions et événements
+    def _build_events(self):
+        page = self._page("events", "Infractions et événements",
+                          "Alertes POTENTIELLES enregistrées, à vérifier par un humain. La colonne "
+                          "« Nature » distingue détection, mesure calibrée, estimation, simulation "
+                          "et séquence contrôlée.")
+        self.events_page = page
+        self._button(page.actions, "Exporter CSV", self.export_events, "export").pack(side="left")
+        self._button(page.actions, "Dossier de sortie", self.open_output_dir, "folder").pack(
+            side="left", padx=(8, 0))
+        filters = self._card(page, padding=(14, 10))
+        filters.outer.pack(fill="x")
+        ttk.Label(filters, text="Analyse", style="Panel.TLabel").pack(side="left")
+        self.event_analysis = ttk.Combobox(filters, state="readonly", width=34, values=[ALL_ANALYSES])
+        self.event_analysis.current(0)
+        self.event_analysis.pack(side="left", padx=(6, 14))
+        self.event_analysis.bind("<<ComboboxSelected>>", lambda e: self._event_analysis_changed())
+        ttk.Label(filters, text="Type", style="Panel.TLabel").pack(side="left")
+        self.filter_type = ttk.Combobox(filters, state="readonly", width=24,
+                                        values=["Tous"] + list(EVENT_LABELS_FR.values()))
+        self.filter_type.current(0)
+        self.filter_type.pack(side="left", padx=(6, 14))
+        ttk.Label(filters, text="Catégorie", style="Panel.TLabel").pack(side="left")
+        self.filter_class = ttk.Combobox(filters, state="readonly", width=11, values=["Toutes"])
+        self.filter_class.current(0)
+        self.filter_class.pack(side="left", padx=(6, 14))
+        ttk.Label(filters, text="Statut", style="Panel.TLabel").pack(side="left")
+        self.filter_status = ttk.Combobox(filters, state="readonly", width=11,
+                                          values=["Tous", "à vérifier", "confirmé", "rejeté"])
+        self.filter_status.current(0)
+        self.filter_status.pack(side="left", padx=(6, 14))
+        ttk.Label(filters, text="Nature", style="Panel.TLabel").pack(side="left")
+        self.filter_nature = ttk.Combobox(filters, state="readonly", width=18, values=list(NATURE_CHOICES))
+        self.filter_nature.current(0)
+        self.filter_nature.pack(side="left", padx=(6, 0))
+        for cb in (self.filter_type, self.filter_class, self.filter_status, self.filter_nature):
+            cb.bind("<<ComboboxSelected>>", lambda e: self.refresh_events())
+        self.event_count = tk.StringVar(value="")
+        ttk.Label(filters, textvariable=self.event_count, style="Muted.TLabel").pack(side="right")
+
+        body = ttk.Panedwindow(page, orient="horizontal")
+        body.pack(fill="both", expand=True, pady=(10, 0))
+        table = self._card(body, padding=8)
+        body.add(table.outer, weight=3)
+        f, self.event_tree = self._tree(table, [("id", "N°"), ("t", "Temps vidéo"), ("type", "Type"),
+                                                ("track", "ID véhicule"), ("cls", "Catégorie"),
+                                                ("v", "Vitesse"), ("lim", "Limite"), ("light", "Feu"),
+                                                ("status", "Statut"), ("detail", "Détail"),
+                                                ("nature", "Nature")],
+                                        [50, 112, 205, 100, 95, 90, 70, 80, 95, 360, 170], 14,
+                                        hscroll=True)
+        # ordre d'AFFICHAGE (les valeurs gardent leur ordre : Nature reste la 11e)
+        self.event_tree.configure(displaycolumns=("id", "t", "type", "nature", "track", "cls", "v",
+                                                  "lim", "light", "status", "detail"))
+        for etype, color in EVENT_ROW_COLORS.items():
+            self.event_tree.tag_configure(etype, foreground=color)
+        f.pack(fill="both", expand=True)
+        self.event_tree.bind("<<TreeviewSelect>>", lambda e: self.show_capture())
+        side = self._card(body, "Capture et vérification", padding=12)
+        side.outer.configure(width=430)
+        side.outer.pack_propagate(False)       # largeur fixe, le tableau prend le reste
+        body.add(side.outer, weight=0)
+        self.capture_label = tk.Label(side, bg=theme.VIDEO_BG, fg=theme.MUTED,
+                                      text="Sélectionnez un événement", font=self.fonts.body, height=14)
+        self.capture_label.pack(fill="both", expand=True)
+        self.event_summary = tk.StringVar(value="")
+        summary = ttk.Label(side, textvariable=self.event_summary, style="Panel.TLabel", wraplength=420,
+                            justify="left")
+        summary.pack(anchor="w", fill="x", pady=8)
+        side.bind("<Configure>", lambda e: summary.configure(wraplength=max(200, e.width - 30)))
+        row = ttk.Frame(side, style="Panel.TFrame")
+        row.pack(fill="x")
+        self._button(row, "Voir la séquence", self.play_event_sequence, "play",
+                     style="Accent.TButton").grid(row=0, column=0, sticky="we", padx=(0, 3))
+        self._button(row, "Expliquer", self.explain_selected_event, "explain").grid(
+            row=0, column=1, sticky="we", padx=(3, 0))
+        row.columnconfigure(0, weight=1, uniform="b")
+        row.columnconfigure(1, weight=1, uniform="b")
+        ttk.Label(side, text="Revue humaine de l'alerte :", style="Muted.TLabel").pack(anchor="w", pady=(8, 2))
+        row2 = ttk.Frame(side, style="Panel.TFrame")
+        row2.pack(fill="x")
+        for i, (text, status) in enumerate((("Confirmée", "confirmé"), ("Rejetée", "rejeté"),
+                                            ("À vérifier", "à vérifier"))):
+            ttk.Button(row2, text=text, style="Ghost.TButton",
+                       command=lambda s=status: self.set_review(s)).grid(row=0, column=i, sticky="we", padx=2)
+            row2.columnconfigure(i, weight=1)
+
+    def _event_analysis_changed(self):
+        """Le filtre « Analyse » suit la même sélection que l'Historique."""
+        aid = self._analyses.get(self.event_analysis.get())
+        if aid is None:
+            self.analysis_tree.selection_remove(self.analysis_tree.selection())
+        else:
+            iid = next((i for i in self.analysis_tree.get_children()
+                        if self.analysis_tree.item(i, "values")[0] == str(aid)), None)
+            if iid:
+                self.analysis_tree.selection_set(iid)
+                self.analysis_tree.see(iid)
+        self.refresh_events()
+
+    # ------------------------------------------------------------ historique
+    def _build_history(self):
+        page = self._page("history", "Historique",
+                          "Analyses enregistrées dans la base SQLite (persistantes entre deux "
+                          "lancements). Sélectionnez une analyse pour ses détails et ses événements.")
+        self.history_page = page
+        a = page.actions
+        self._button(a, "Actualiser", self.refresh_history, "refresh").pack(side="left")
+        self._button(a, "Véhicules CSV", self.export_vehicles, "export").pack(side="left", padx=(8, 0))
+        self._button(a, "Rapport PDF", self.export_report_pdf, "export").pack(side="left", padx=(8, 0))
+        self._button(a, "Dossier", self.open_output_dir, "folder").pack(side="left", padx=(8, 0))
+        self._button(a, "Revoir la vidéo", lambda: self.replay_analysis(self._selected_analysis()),
+                     "replay", style="Accent.TButton").pack(side="left", padx=(8, 0))
+        filters = self._card(page, padding=(14, 10))
+        filters.outer.pack(fill="x")
+        ttk.Label(filters, text="Rechercher", style="Panel.TLabel").pack(side="left")
+        self.history_search = tk.StringVar(value="")
+        entry = ttk.Entry(filters, textvariable=self.history_search, width=34)
+        entry.pack(side="left", padx=(6, 14))
+        entry.bind("<KeyRelease>", lambda e: self.refresh_history())
+        ttk.Label(filters, text="Statut", style="Panel.TLabel").pack(side="left")
+        self.history_status = ttk.Combobox(filters, state="readonly", width=12,
+                                           values=["Tous", "terminée", "arrêtée", "en erreur", "en cours"])
+        self.history_status.current(0)
+        self.history_status.pack(side="left", padx=6)
+        self.history_status.bind("<<ComboboxSelected>>", lambda e: self.refresh_history())
+        self.history_count = tk.StringVar(value="")
+        ttk.Label(filters, textvariable=self.history_count, style="Muted.TLabel").pack(side="right")
+
+        body = ttk.Panedwindow(page, orient="vertical")
+        body.pack(fill="both", expand=True, pady=(10, 0))
+        table = self._card(body, padding=8)
+        body.add(table.outer, weight=3)
+        f, self.analysis_tree = self._tree(table, [("id", "N°"), ("date", "Début"), ("video", "Vidéo"),
+                                                   ("status", "Statut"), ("frames", "Images"),
+                                                   ("total", "Comptés"), ("light", "Feu"),
+                                                   ("calib", "Calibration"), ("events", "Alertes"),
+                                                   ("quality", "Doublons suspects")],
+                                           [50, 150, 260, 90, 70, 75, 85, 100, 70, 150], 10)
+        f.pack(fill="both", expand=True)
+        self.analysis_tree.bind("<<TreeviewSelect>>", lambda e: self._analysis_selected())
+        details = self._card(body, "Détails", padding=12)
+        body.add(details.outer, weight=2)
+        f, self.history_details = theme.dark_text(details, 9, self.fonts.mono)
+        f.pack(fill="both", expand=True)
+        self.history_details.configure(state="normal")
+        self.history_details.insert("1.0", "Sélectionnez une analyse pour afficher ses détails : vidéo, "
+                                    "comptages, alertes, diagnostic de qualité et fichiers produits.")
+        self.history_details.configure(state="disabled")
+
+    def _analysis_selected(self):
+        aid = self._selected_analysis()
+        label = next((k for k, v in self._analyses.items() if v == aid), ALL_ANALYSES)
+        if self.event_analysis.get() != label:
+            self.event_analysis.set(label)
+        self.refresh_events()
+        self._show_analysis_details(aid)
+
+    def _show_analysis_details(self, aid):
+        text = "Sélectionnez une analyse."
+        if aid is not None:
+            db = self._db()
+            if db is None:
+                return
+            with db:
+                a = db.get_analysis(aid)
+                vehicles = db.list_vehicles(aid)
+                events = db.list_events(analysis_id=aid)
+            if a:
+                text = self._analysis_report(a, vehicles, events)
+        self.history_details.configure(state="normal")
+        self.history_details.delete("1.0", "end")
+        self.history_details.insert("1.0", text)
+        self.history_details.configure(state="disabled")
+
+    def _analysis_report(self, a, vehicles, events):
+        counted = [v for v in vehicles if v["counted"]]
+        by_class = stats.count_by(counted, "vehicle_class")
+        by_dir = stats.count_by(counted, "direction")
+        quality = analysis_quality(a)
+        fps = a.get("fps") or 0
+        duration = (a.get("frames_processed") or 0) / fps if fps else None
+        lines = [f"Analyse n°{a['id']} — {Path(a['video_path']).name} — "
+                 f"{ANALYSIS_STATUS_FR.get(a['status'], a['status'])}",
+                 f"Début {(a.get('started_at') or '').replace('T', ' ')}   fin "
+                 f"{(a.get('finished_at') or '—').replace('T', ' ')}",
+                 f"Vidéo {a.get('width')}x{a.get('height')} à {fps:g} img/s ; images traitées "
+                 f"{a.get('frames_processed')} ({fmt_time(duration)} de vidéo)",
+                 f"Comptés : {len(counted)} / suivis : {len(vehicles)}   par catégorie : "
+                 + (", ".join(f"{k} {n}" for k, n in sorted(by_class.items())) or "—")
+                 + "   par sens : " + (", ".join(f"{DIRECTION_FR.get(k, k)} {n}"
+                                                 for k, n in sorted(by_dir.items(), key=str)) or "—"),
+                 "Alertes : " + (", ".join(f"{EVENT_LABELS_FR.get(k, k)} {n}"
+                                           for k, n in stats.stats_by_type(events).items()) or "aucune"),
+                 f"Feu : {a.get('light_mode')}   calibration : {a.get('calibration_status')}   "
+                 f"affichage des km/h : {analysis_speed_mode(a)}"]
+        if quality:
+            pairs = quality.get("duplicate_pairs", [])
+            sup = quality.get("wrong_way_duplicates_suppressed", {})
+            lines.append(f"Qualité : {len(pairs)} paire(s) d'ID suspectée(s) d'être un même véhicule "
+                         f"(IoU >= {quality.get('iou_threshold')}), dont "
+                         f"{quality.get('possible_double_counts', 0)} comptée(s) deux fois"
+                         + (" : " + ", ".join(f"{p['ids'][0]}/{p['ids'][1]}" for p in pairs)
+                            if pairs else ""))
+            if sup:
+                lines.append("Alertes de contresens écartées comme doublons : "
+                             + ", ".join(f"ID {k} (doublon de {v})" for k, v in sup.items()))
+        else:
+            lines.append("Qualité : diagnostic non disponible (analyse antérieure à quality.json).")
+        lines.append(f"Sorties : {a.get('output_video') or '—'}")
+        return "\n".join(lines)
 
     # ------------------------------------------------------------ actions
     def choose_video(self):
         path = filedialog.askopenfilename(
             title="Choisir une vidéo", initialdir=PROJECT_ROOT / "videos",
-            filetypes=[("Vidéos", "*.mp4 *.avi *.mov *.mkv"), ("Tous les fichiers", "*.*")])
+            filetypes=VIDEO_FILETYPES)
         if path:
-            self.video_var.set(path)
-            self._preview(path)
+            self.set_video(path)
+
+    def set_video(self, path):
+        """Vidéo choisie à la main : si elle appartient au catalogue et que la
+        configuration actuelle n'est pas la sienne, sa configuration est proposée
+        ET appliquée de façon visible (message), jamais silencieusement."""
+        self.video_var.set(str(path))
+        self.scene_var.set(MANUAL_SCENE)
+        self.scene_usage_var.set("")
+        self._preview(path)          # avant le message : l'aperçu réécrit la barre d'état
+        matching = scenes_for_video(path, self.scenes)
+        if matching and config_warning(path, self.config_var.get(), self.scenes):
+            scene = matching[0]
+            if scene.config_exists:
+                self.config_var.set(str(scene.config))
+                self.scene_var.set(scene.label())
+                self.scene_usage_var.set(scene.usage)
+                self.refresh_history()
+                self.status_var.set(f"Configuration associée à cette vidéo appliquée : {scene.config.name}")
+        elif not matching:
+            self.status_var.set(f"Vidéo importée : {Path(path).name}. Pour des vitesses en km/h, "
+                                "calibrez la scène dans « Paramètres ».")
+
+    def apply_scene(self, index):
+        """Applique la scène n° ``index`` du catalogue (vidéo + configuration).
+        Retourne True si appliquée ; fichier manquant -> message, rien n'est changé."""
+        if index < 0 or index >= len(self.scenes):
+            self.scene_var.set(MANUAL_SCENE)
+            self.scene_usage_var.set("")
+            return False
+        scene = self.scenes[index]
+        missing = scene.missing()
+        if missing:
+            self.scene_var.set(MANUAL_SCENE)
+            self.scene_usage_var.set("")
+            messagebox.showerror(
+                "Scène incomplète",
+                f"Impossible d'utiliser la scène « {scene.title} » :\n- " + "\n- ".join(missing)
+                + "\n\nLes vidéos ne sont pas versionnées : voir docs/VIDEOS_TEST.md "
+                  "(sources et téléchargement).")
+            return False
+        self.video_var.set(str(scene.video))
+        self.config_var.set(str(scene.config))
+        self.scene_var.set(scene.label())
+        self.scene_usage_var.set(scene.usage + ("  [séquence CONTRÔLÉE]" if scene.controlled else ""))
+        self.refresh_history()
+        self._preview(str(scene.video))
+        return True
+
+    def reload_scenes(self, select_id=None):
+        """Recharge le catalogue (après création d'une scène dans Paramètres)."""
+        try:
+            self.scenes, self._scene_error = load_scenes(), None
+        except SceneCatalogError as exc:
+            self.scenes, self._scene_error = [], str(exc)
+        self.scene_combo["values"] = [MANUAL_SCENE] + [sc.label() for sc in self.scenes]
+        if select_id is not None:
+            idx = next((i for i, sc in enumerate(self.scenes) if sc.id == select_id), None)
+            if idx is not None:
+                self.apply_scene(idx)
+
+    def selection_summary(self):
+        """Texte « vidéo + configuration » affiché avant le lancement (+ avertissement)."""
+        video, config = self.video_var.get().strip(), self.config_var.get().strip()
+        parts = [f"Vidéo : {Path(video).name if video else '(aucune)'}",
+                 f"Configuration : {Path(config).name if config else '(aucune)'}"]
+        if video and not Path(video).is_file():
+            parts.append("⚠ vidéo introuvable")
+        if config and not Path(config).is_file():
+            parts.append("⚠ configuration introuvable")
+        warning = config_warning(video, config, self.scenes)
+        text = "   •   ".join(parts)
+        if warning:
+            text += "\n⚠ " + warning
+        if self._scene_error:
+            text += "\n⚠ " + self._scene_error
+        return text, warning
+
+    def _update_selection_info(self):
+        # la liste « Scène » suit la paire (vidéo, configuration) réellement choisie
+        video, config = self.video_var.get().strip(), self.config_var.get().strip()
+        current = next((sc for sc in scenes_for_video(video, self.scenes)
+                        if config and same_path(sc.config, config)), None)
+        if current is None and self.scene_var.get() != MANUAL_SCENE:
+            self.scene_var.set(MANUAL_SCENE)
+            self.scene_usage_var.set("")
+        text, warning = self.selection_summary()
+        self.selection_var.set(text)
+        self.selection_label.configure(foreground=theme.ORANGE if warning else theme.MUTED)
+        if hasattr(self, "settings_page"):
+            self.settings_page.on_selection_changed()
 
     def choose_config(self):
         path = filedialog.askopenfilename(title="Choisir une configuration", initialdir=PROJECT_ROOT,
@@ -425,12 +1115,15 @@ class TrafficApp(tk.Tk):
             self.refresh_history()
 
     def _preview(self, path):
+        if self._mode == "replay":
+            self._end_replay()
         cap = cv2.VideoCapture(path)
         ok, frame = cap.read()
         cap.release()
         if ok:
             self._show_frame(frame)
             self.status_var.set(f"Aperçu : {Path(path).name}")
+            self.video_title.set(f"Aperçu — {Path(path).name}")
         else:
             messagebox.showerror("Vidéo illisible", f"Impossible de lire la vidéo :\n{path}")
 
@@ -444,31 +1137,216 @@ class TrafficApp(tk.Tk):
     def start_analysis(self):
         video = self.video_var.get().strip()
         if not video or not Path(video).exists():
-            messagebox.showerror("Vidéo manquante", "Sélectionnez une vidéo existante.")
+            messagebox.showerror("Vidéo manquante", "Sélectionnez une vidéo existante."
+                                 + (f"\nIntrouvable : {video}" if video else ""))
+            return
+        warning = config_warning(video, self.config_var.get().strip(), self.scenes)
+        if warning and not messagebox.askyesno(
+                "Configuration non prévue pour cette vidéo",
+                warning + "\n\nLancer quand même avec cette configuration ?"):
+            self.status_var.set("Lancement annulé : choisissez la scène ou la configuration adaptée.")
             return
         cfg = self._load_config()
         if cfg is None:
             return
+        # préférence d'affichage : vitesses estimées visibles (marquées « ~ … est. »)
+        cfg = app_settings.session_config(cfg, self.settings)
+        if self._mode == "replay":
+            self._end_replay()
         try:
             session = self.controller.start(video, cfg)
         except Exception as exc:
             messagebox.showerror("Démarrage impossible", str(exc))
             return
+        if hasattr(session, "display_layers"):
+            session.display_layers = {k: bool(v.get()) for k, v in self.layer_vars.items()}
+        self._mode = "analysis"
         self._current_analysis = None
-        self._show_kmh = speed_display_allowed(cfg)
+        self._speed_mode = speed_display_mode(cfg)
         for tree in (self.alert_tree, self.class_tree, self.vehicle_tree):
             tree.delete(*tree.get_children())
         self._vehicle_rows = {}
+        self._hide_banners()
+        # aucune valeur de l'analyse précédente ne reste affichée
+        for var in (self.kpi_total, self.kpi_active, self.kpi_light, self.kpi_cong):
+            var.set("—")
+        self.perf_var.set("Chargement du modèle…")
+        self.direction_var.set("Sens : —")
+        self.light_info.configure(text="")
+        self.alert_note.set("")
         self.start_btn.state(["disabled"])
         self.stop_btn.state(["!disabled"])
+        self.pause_btn.state(["!disabled"])
+        self.replay_btn.state(["disabled"])
+        self._set_pause_label(False)
         self.progress["value"] = 0
         is_manual = isinstance(session.traffic_light, ManualTrafficLight)
         if is_manual:
             self.manual_frame.pack(fill="x", pady=2, after=self.light_info)
         else:
             self.manual_frame.pack_forget()
-        self.status_var.set("Analyse en cours… (chargement du modèle)")
+        self._set_run_state("Analyse en cours", theme.GREEN)
+        self.status_var.set(f"Analyse en cours… (chargement du modèle) — {Path(video).name} "
+                            f"avec {Path(self.config_var.get()).name}")
         _logger().info("Analyse lancée : %s (config %s)", video, self.config_var.get())
+
+    def _set_run_state(self, text, color):
+        self.run_state.set(text)
+        self.run_dot.configure(fg=color)
+
+    def _set_pause_label(self, paused):
+        glyph = self.fonts.glyph("play" if paused else "pause")
+        text = "Reprendre" if paused else "Pause"
+        self.pause_btn.configure(text=f"{glyph}  {text}" if glyph else text)
+
+    def toggle_pause(self):
+        if self._mode == "analysis" and self.controller.is_running():
+            if self.controller.paused:
+                self.controller.resume()
+                self._set_pause_label(False)
+                self._set_run_state("Analyse en cours", theme.GREEN)
+                self.status_var.set("Analyse reprise.")
+            else:
+                self.controller.pause()
+                self.video_title.set(self.video_title.get() + "  (en pause)")
+                self._set_pause_label(True)
+                self._set_run_state("Analyse en pause", theme.ORANGE)
+                self.status_var.set("Analyse en pause (cliquez sur « Reprendre »).")
+        elif self._mode == "replay":
+            self.player.toggle()
+
+    def stop_current(self):
+        if self._mode == "replay":
+            self._end_replay()
+            self.status_var.set("Lecture arrêtée.")
+        else:
+            self.stop_analysis()
+
+    def toggle_fullscreen(self, value=None):
+        """Plein écran : la vidéo occupe tout l'écran (Échap pour quitter)."""
+        value = (not self._fullscreen) if value is None else bool(value)
+        if value == self._fullscreen:
+            return
+        self._fullscreen = value
+        if value:
+            self.show_page("supervision")
+            self.sidebar.pack_forget()
+            self.status_bar.pack_forget()
+            self.source_card.pack_forget()
+            self.supervision_page.winfo_children()[0].pack_forget()       # en-tête de page
+            self.sup_paned.forget(self.sup_side)
+            self.fullscreen_btn.configure(text=f"{self.fonts.glyph('fullscreen')}  Quitter (Échap)")
+        else:
+            self.sidebar.pack(side="left", fill="y", before=self.main_area)
+            self.status_bar.pack(fill="x", side="bottom", before=self.notebook)
+            header = self.supervision_page.winfo_children()[0]
+            self.source_card.pack(fill="x", before=self.progress.master)
+            header.pack(fill="x", pady=(0, 12), before=self.source_card)
+            self.sup_paned.add(self.sup_side, weight=0)
+            self.fullscreen_btn.configure(text=f"{self.fonts.glyph('fullscreen')}  Plein écran")
+        self.attributes("-fullscreen", value)
+
+    # ------------------------------------------------------------ relecture
+    def replay_analysis(self, analysis_id=None, start_s=0.0):
+        """Relit la vidéo annotée d'une analyse (la dernière si ``analysis_id`` est None)."""
+        if self.controller.is_running():
+            messagebox.showinfo("Lecture", "Attendez la fin de l'analyse en cours (ou arrêtez-la).")
+            return False
+        db = self._db()
+        if db is None:
+            return False
+        with db:
+            analyses = db.list_analyses()
+            if analysis_id is None:
+                analysis_id = self._current_analysis or (analyses[0]["id"] if analyses else None)
+            a = db.get_analysis(analysis_id) if analysis_id is not None else None
+        if not a:
+            messagebox.showinfo("Lecture", "Aucune analyse enregistrée à relire.")
+            return False
+        annotated = resolve_path(a["output_video"]) if a.get("output_video") else None
+        if annotated and annotated.exists():
+            path, note = annotated, f"Vidéo annotée — analyse n°{a['id']}"
+        else:
+            path = resolve_path(a["video_path"])
+            note = f"Vidéo SOURCE (non annotée : output.save_video désactivé) — analyse n°{a['id']}"
+        self.show_page("supervision")
+        if not self.player.open(path, start_s):
+            messagebox.showerror("Lecture", f"Impossible de lire la vidéo :\n{path}")
+            return False
+        self._mode = "replay"
+        self.replay_info.set(note)
+        self.video_title.set(f"Relecture — analyse n°{a['id']}")
+        self.seek_scale.configure(to=max(self.player.duration_s, 0.1))
+        if not self.seek_row.winfo_manager():
+            self.seek_row.pack(side="bottom", fill="x", pady=(6, 0), before=self.video_label)
+        self.stop_btn.state(["!disabled"])
+        self.pause_btn.state(["!disabled"])
+        self.status_var.set(f"Lecture : {Path(path).name} à partir de {fmt_time(start_s)}")
+        return True
+
+    def _end_replay(self):
+        self.player.close()
+        self._mode = "idle"
+        if self.seek_row.winfo_manager():
+            self.seek_row.pack_forget()
+        self.replay_info.set("")
+        self.stop_btn.state(["disabled"])
+        self.pause_btn.state(["disabled"])
+        self._set_pause_label(False)
+
+    def _on_player_update(self, position, duration, playing):
+        if not self._seeking:
+            self.seek_var.set(position)
+        self.seek_time.set(f"{fmt_time(position)} / {fmt_time(duration)}")
+        self._set_pause_label(not playing)
+
+    def _on_seek_drag(self, _value):
+        self._seeking = True
+
+    def _seek_release(self):
+        self._seeking = False
+        if self._mode == "replay":
+            self.player.seek(self.seek_var.get())
+
+    def play_event_sequence(self):
+        """Séquence de l'événement sélectionné : 2 s avant l'alerte."""
+        sel = self.event_tree.selection()
+        if not sel:
+            messagebox.showinfo("Événements", "Sélectionnez d'abord un événement.")
+            return
+        e = self._events.get(sel[0])
+        if e:
+            self.replay_analysis(e["analysis_id"], max(0.0, (e["video_time_s"] or 0) - 2.0))
+
+    # ------------------------------------------------------------ alertes
+    def _hide_banners(self):
+        for banner in (self.wrong_way_banner, self.speeding_banner, self.indicative_banner):
+            banner.configure(text="")
+            banner.pack_forget()
+
+    def _show_banner(self, banner, text):
+        banner.configure(text=text)
+        if not banner.winfo_manager():
+            banner.pack(fill="x", pady=(0, 4), before=self.video_label)
+
+    def _alert_banner(self, e):
+        """Bandeau de la DERNIÈRE alerte de contresens / d'excès de vitesse."""
+        tid = e["track_id"] if e["track_id"] is not None else "—"
+        if e["event_type"] == WRONG_WAY:
+            self._show_banner(self.wrong_way_banner,
+                              f"⚠ Véhicule à contresens (potentiel) — #{tid} {e['vehicle_class'] or ''} "
+                              f"à {fmt_time(e['timestamp'])} : {event_detail_text(e)}")
+        elif e["event_type"] == SPEEDING:
+            self._show_banner(self.speeding_banner,
+                              f"⚠ Excès de vitesse (potentiel) — #{tid} {e['vehicle_class'] or ''} "
+                              f"à {fmt_time(e['timestamp'])} : "
+                              f"{event_detail_text(e, self._speed_mode)}")
+        elif e["event_type"] == SPEEDING_INDICATIVE:
+            self._show_banner(self.indicative_banner,
+                              f"⚠ Dépassement potentiel INDICATIF — #{tid} {e['vehicle_class'] or ''} "
+                              f"à {fmt_time(e['timestamp'])} : "
+                              f"{event_detail_text(e, self._speed_mode)} — calibration non vérifiée, "
+                              "PAS un excès confirmé")
 
     def stop_analysis(self):
         self.controller.stop()
@@ -482,17 +1360,21 @@ class TrafficApp(tk.Tk):
     # ------------------------------------------------------------ boucle UI
     def _poll(self):
         latest = self.controller.take_latest()
-        if latest is not None:
+        if latest is not None and self._mode != "replay":
             frame, state = latest
             self._show_frame(frame)
             self._update_dashboard(state)
         for kind, payload in self.controller.drain():
             if kind == "events":
                 for e in payload:
-                    self.alert_tree.insert("", 0, values=(
+                    shown_kmh = ("—" if e["event_type"] == WRONG_WAY
+                                 else fmt_speed_mode(e["speed_kmh"], self._speed_mode))
+                    self.alert_tree.insert("", 0, tags=(e["event_type"],), values=(
                         fmt_time(e["timestamp"]), SHORT_LABELS.get(e["event_type"], e["event_type"]),
                         e["track_id"] if e["track_id"] is not None else "—",
-                        e["vehicle_class"] or "—", fmt_speed(e["speed_kmh"], self._show_kmh)))
+                        e["vehicle_class"] or "—", shown_kmh,
+                        event_detail_text(e, self._speed_mode)))
+                    self._alert_banner(e)
             elif kind == "done":
                 self._finish(payload)
             elif kind == "error":
@@ -501,35 +1383,55 @@ class TrafficApp(tk.Tk):
         self._poll_job = self.after(self.POLL_MS, self._poll)
 
     def _finish(self, result):
+        self._mode = "idle"
         self.start_btn.state(["!disabled"])
         self.stop_btn.state(["disabled"])
+        self.pause_btn.state(["disabled"])
+        self.replay_btn.state(["!disabled"])
+        self._set_pause_label(False)
         if result:
             status_fr = {"completed": "terminée", "stopped": "arrêtée", "error": "en erreur"}
             self.status_var.set(
                 f"Analyse n°{result['analysis_id']} {status_fr.get(result['status'], result['status'])} : "
                 f"{result['frames_processed']} images, {result['total']} véhicules comptés. "
                 f"Résultats : {result['output_dir']}")
+            self._set_run_state(f"Dernière analyse : n°{result['analysis_id']} "
+                                f"{status_fr.get(result['status'], result['status'])}", theme.ACCENT)
+            quality = result.get("quality") or {}
+            if quality.get("possible_double_counts"):
+                self.status_var.set(self.status_var.get() + f"  ⚠ {quality['possible_double_counts']} "
+                                    "double(s) comptage(s) possible(s) : voir Historique.")
             _logger().info("Analyse terminée : %s", result)
         else:
             self.status_var.set("Analyse interrompue par une erreur.")
-        # l'onglet Statistiques passe sur l'analyse qui vient de se terminer
-        self.refresh_history(select_analysis_id=result["analysis_id"] if result else None)
-        if result:
-            self.refresh_stats()
+            self._set_run_state("Analyse interrompue (erreur)", theme.RED)
+        # le tableau de bord passe sur l'analyse qui vient de se terminer.
+        # Rafraîchissement AUTOMATIQUE : jamais de boîte modale (une fenêtre
+        # « Aucune analyse enregistrée » bloquait la fin d'analyse quand aucune
+        # analyse n'était enregistrée dans la base de la configuration courante).
+        analysis_id = result.get("analysis_id") if result else None
+        if analysis_id is not None:
+            self._current_analysis = analysis_id
+        self.refresh_history(select_analysis_id=analysis_id)
+        if analysis_id is not None:
+            self.refresh_stats(interactive=False)
 
     def _show_frame(self, frame, label=None):
         from PIL import Image, ImageTk
         label = label or self.video_label
-        w = max(label.winfo_width(), 320)
-        h = max(label.winfo_height(), 180)
+        w = max(label.winfo_width() - 4, 320)
+        h = max(label.winfo_height() - 4, 180)
         fh, fw = frame.shape[:2]
         scale = min(w / fw, h / fh)
         size = (max(1, int(fw * scale)), max(1, int(fh * scale)))
-        rgb = cv2.cvtColor(cv2.resize(frame, size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+        rgb = cv2.cvtColor(cv2.resize(frame, size, interpolation=interp), cv2.COLOR_BGR2RGB)
         photo = ImageTk.PhotoImage(Image.fromarray(rgb))
         label.configure(image=photo, text="")
+        label.image = photo          # chaque zone d'image garde sa propre référence
         if label is self.video_label:
             self._photo = photo
+            self._last_video_frame = frame
         else:
             self._capture_photo = photo
 
@@ -541,19 +1443,21 @@ class TrafficApp(tk.Tk):
         if light:
             self.kpi_light.set(STATE_LABELS_FR[light["state"]])
             self.kpi_light_label.configure(foreground=LIGHT_HEX[light["state"]])
-            extra = f"Source : {light['source']}"
+            extra = f"Feu — source : {light['source']}"
             if light["source"] == "hsv":
                 extra += f" (brut : {STATE_LABELS_FR[light['raw_state']]}, score {light['score']:.3f})"
+            elif light["source"] in ("schedule", "manual"):
+                extra += " (feu SIMULÉ : pas une lecture de la vidéo)"
             if s.get("undetermined_crossings"):
                 extra += f" • franchissements feu inconnu : {s['undetermined_crossings']}"
             self.light_info.configure(text=extra)
         else:
             self.kpi_light.set("désactivé")
-            self.kpi_light_label.configure(foreground="#8d8d8d")
+            self.kpi_light_label.configure(foreground=theme.MUTED)
             self.light_info.configure(text="Feu non configuré (traffic_light.mode = off)")
         level = s["congestion"]["level"]
         self.kpi_cong.set(level + (" ⚠" if s["congestion"]["congested"] else ""))
-        self.kpi_cong_label.configure(foreground=CONGESTION_HEX.get(level, ACCENT))
+        self.kpi_cong_label.configure(foreground=CONGESTION_HEX.get(level, theme.TEXT))
         self.class_tree.delete(*self.class_tree.get_children())
         for cls, n in sorted(s["by_class"].items()):
             self.class_tree.insert("", "end", values=(cls, n))
@@ -563,29 +1467,36 @@ class TrafficApp(tk.Tk):
         if s.get("frame_count"):
             perf += f"/{s['frame_count']}"
         perf += f" • t = {s['time_s']:.1f} s"
+        if s.get("video_fps"):
+            perf += f" • vidéo {s['video_fps']:g} img/s"
         if s.get("processing_fps"):
-            perf += f" • {s['processing_fps']:.1f} img/s"
+            perf += f" • traitement {s['processing_fps']:.1f} img/s"
         self.perf_var.set(perf)
         if s.get("progress") is not None:
             self.progress["value"] = s["progress"]
         self.status_var.set(f"Analyse n°{s['analysis_id']} en cours…")
-        shown = s.get("show_kmh", self._show_kmh)
-        self._show_kmh = shown
-        self.alert_note.set(SPEEDING_UNVERIFIED_NOTE
-                            if s["speed_available"] and not s["calibration_verified"] else "")
+        self.video_title.set(f"En direct — analyse n°{s['analysis_id']}"
+                             + ("  (en pause)" if self.controller.paused else ""))
+        mode = s.get("speed_mode", self._speed_mode)
+        self._speed_mode = mode
+        shown = mode != SPEED_MODE_MASKED
+        self.alert_note.set(speed_alert_note(s))
         if not s["speed_available"]:
-            self.speed_note.set("Aucune calibration configurée : vitesses indisponibles (pas de km/h sans calibration).")
+            self.speed_note.set("Aucune calibration configurée : vitesses indisponibles (pas de km/h "
+                                "sans calibration). Calibrez la scène dans « Paramètres ».")
         elif not s["calibration_verified"] and not shown:
             self.speed_note.set("Calibration non validée : vitesses en km/h masquées (estimations non fiables, "
-                                "conservées seulement dans tracks.csv, la base et les exports CSV).")
+                                "conservées seulement dans tracks.csv, la base et les exports CSV). "
+                                "Paramètres > « Afficher les vitesses estimées » pour les voir.")
         elif not s["calibration_verified"]:
-            self.speed_note.set("Calibration NON vérifiée : les vitesses sont des estimations non validées.")
+            self.speed_note.set("Calibration NON vérifiée : valeurs marquées * (et « ~ … est. » sur la "
+                                "vidéo) = estimations NON validées, pas des vitesses mesurées.")
         else:
-            self.speed_note.set("Calibration déclarée vérifiée.")
+            self.speed_note.set("Calibration déclarée vérifiée : vitesses calibrées.")
         for v in s["vehicles"]:
             values = (v["track_id"], v["vehicle_class"], DIRECTION_FR.get(v["direction"], v["direction"]),
-                      "oui" if v["counted"] else "non", fmt_speed(v["current_speed_kmh"], shown),
-                      fmt_speed(v["max_speed_kmh"], shown), fmt_speed(v["median_speed_kmh"], shown),
+                      "oui" if v["counted"] else "non", fmt_speed_mode(v["current_speed_kmh"], mode),
+                      fmt_speed_mode(v["max_speed_kmh"], mode), fmt_speed_mode(v["median_speed_kmh"], mode),
                       v["n_speed_samples"], fmt_time(v["first_time_s"]), fmt_time(v["last_time_s"]))
             iid = self._vehicle_rows.get(v["track_id"])
             if iid and self.vehicle_tree.exists(iid):
@@ -593,7 +1504,7 @@ class TrafficApp(tk.Tk):
             else:
                 self._vehicle_rows[v["track_id"]] = self.vehicle_tree.insert("", 0, values=values)
 
-    # ------------------------------------------------------------ historique
+    # ------------------------------------------------------------ historique (données)
     def _db(self):
         cfg = self._load_config()
         if cfg is None:
@@ -604,8 +1515,11 @@ class TrafficApp(tk.Tk):
         sel = self.analysis_tree.selection()
         return int(self.analysis_tree.item(sel[0], "values")[0]) if sel else None
 
+    def _controlled_videos(self):
+        return [sc.video for sc in self.scenes if sc.controlled]
+
     def refresh_history(self, select_analysis_id=None):
-        """Recharge l'historique. Onglet Statistiques : ``select_analysis_id`` si
+        """Recharge l'historique. Tableau de bord : ``select_analysis_id`` si
         fourni, sinon l'analyse déjà choisie si elle existe encore, sinon la plus
         récente. Le libellé est toujours reconstruit (le statut a pu changer)."""
         db = self._db()
@@ -613,17 +1527,46 @@ class TrafficApp(tk.Tk):
             return
         with db:
             analyses = db.list_analyses()
-            classes = sorted({e["vehicle_class"] for e in db.list_events() if e["vehicle_class"]})
+            all_events = db.list_events()
+        classes = sorted({e["vehicle_class"] for e in all_events if e["vehicle_class"]})
+        n_events = {}
+        for e in all_events:
+            n_events[e["analysis_id"]] = n_events.get(e["analysis_id"], 0) + 1
         selected = self._selected_analysis()
+        query = self.history_search.get().strip().lower()
+        wanted_status = self.history_status.get()
         self.analysis_tree.delete(*self.analysis_tree.get_children())
+        shown = 0
         for a in analyses:
+            status_fr = ANALYSIS_STATUS_FR.get(a["status"], a["status"])
+            if query and query not in f"{a['id']} {a['video_path']} {a['started_at']}".lower():
+                continue
+            if wanted_status not in ("", "Tous") and status_fr != wanted_status:
+                continue
+            quality = analysis_quality(a)
+            q_text = ("—" if not quality else
+                      f"{len(quality.get('duplicate_pairs', []))} paire(s)"
+                      + (f", {quality['possible_double_counts']} compt. x2"
+                         if quality.get("possible_double_counts") else ""))
             iid = self.analysis_tree.insert("", "end", values=(
-                a["id"], (a["started_at"] or "").replace("T", " "), a["video_path"], a["status"],
-                a["frames_processed"], a["total_count"], a["light_mode"], a["calibration_status"]))
+                a["id"], (a["started_at"] or "").replace("T", " "), Path(a["video_path"]).name, status_fr,
+                a["frames_processed"], a["total_count"], a["light_mode"], a["calibration_status"],
+                n_events.get(a["id"], 0), q_text))
+            shown += 1
             if a["id"] == selected:
                 self.analysis_tree.selection_set(iid)
+        self._stripe(self.analysis_tree)
+        self.history_count.set(f"{shown} analyse(s) affichée(s) sur {len(analyses)}")
         self.filter_class["values"] = ["Toutes"] + classes
         labels = [f"{a['id']} — {Path(a['video_path']).name} ({a['status']})" for a in analyses]
+        self._analyses = dict(zip(labels, [a["id"] for a in analyses]))
+        self.event_analysis["values"] = [ALL_ANALYSES] + labels
+        sel_label = next((k for k, v in self._analyses.items() if v == self._selected_analysis()),
+                         ALL_ANALYSES)
+        self.event_analysis.set(sel_label)
+        if hasattr(self, "explain_tab"):
+            self.explain_tab.refresh_analyses(analyses)
+            self.assistant_tab.refresh_analyses(analyses)
         ids = [a["id"] for a in analyses]
         wanted = select_analysis_id if select_analysis_id is not None else self._stats_analysis_id()
         self.stats_analysis["values"] = labels
@@ -631,6 +1574,12 @@ class TrafficApp(tk.Tk):
             self.stats_analysis.current(ids.index(wanted) if wanted in ids else 0)
         else:
             self.stats_analysis.set("")
+        self.recent_tree.delete(*self.recent_tree.get_children())
+        for a in analyses[:8]:
+            self.recent_tree.insert("", "end", values=(
+                a["id"], Path(a["video_path"]).name, ANALYSIS_STATUS_FR.get(a["status"], a["status"]),
+                a["total_count"], n_events.get(a["id"], 0)))
+        self._stripe(self.recent_tree)
         self.refresh_events()
 
     def _event_filters(self):
@@ -642,29 +1591,50 @@ class TrafficApp(tk.Tk):
                     vehicle_class=None if cls in ("", "Toutes") else cls,
                     review_status=None if status in ("", "Tous") else status)
 
+    def _filtered_events(self, db):
+        events = db.list_events(**self._event_filters())
+        analyses = {a["id"]: a for a in db.list_analyses()}
+        controlled = self._controlled_videos()
+        nature = self.filter_nature.get()
+        out = []
+        for e in events:
+            n = event_nature(e, analyses.get(e["analysis_id"]), controlled)
+            if nature in ("", "Toutes") or n == nature:
+                out.append((e, n))
+        return out, analyses
+
     def refresh_events(self):
         db = self._db()
         if db is None:
             return
         with db:
-            events = db.list_events(**self._event_filters())
-            shows_kmh = {a["id"]: analysis_shows_kmh(a) for a in db.list_analyses()}
-        self._events = {str(e["id"]): e for e in events}
+            rows, analyses = self._filtered_events(db)
+        self._events = {str(e["id"]): e for e, _ in rows}
         self.event_tree.delete(*self.event_tree.get_children())
-        for e in events:
-            self.event_tree.insert("", "end", iid=str(e["id"]), values=(
+        for e, nature in rows:
+            a = analyses.get(e["analysis_id"])
+            mode = analysis_speed_mode(a) if a else SPEED_MODE_MASKED
+            self.event_tree.insert("", "end", iid=str(e["id"]), tags=(e["event_type"],), values=(
                 e["id"], fmt_time(e["video_time_s"]), EVENT_LABELS_FR.get(e["event_type"], e["event_type"]),
                 e["track_id"] if e["track_id"] is not None else "—", e["vehicle_class"] or "—",
-                fmt_speed(e["speed_kmh"], shows_kmh.get(e["analysis_id"], False)),
+                fmt_speed_mode(e["speed_kmh"], mode),
                 fmt_speed(e["speed_limit_kmh"]),
                 STATE_LABELS_FR.get(e["light_state"], "—") if e["light_state"] else "—",
-                e["review_status"]))
+                e["review_status"], event_detail_text(e, mode), nature))
+        self._stripe(self.event_tree)
+        self.event_count.set(f"{len(rows)} événement(s)")
 
     def show_capture(self):
         sel = self.event_tree.selection()
         if not sel:
             return
         e = self._events.get(sel[0])
+        if e:
+            values = self.event_tree.item(sel[0], "values")
+            self.event_summary.set(
+                f"{EVENT_LABELS_FR.get(e['event_type'], e['event_type'])} — analyse n°{e['analysis_id']}\n"
+                f"Véhicule #{values[3]} ({values[4]}) à {values[1]} de vidéo • nature : {values[10]}\n"
+                f"{values[9]}\nRevue : {e['review_status']}")
         path = e and e.get("snapshot_path")
         path = resolve_path(path) if path else None      # chemins relatifs à la racine
         if path and path.exists():
@@ -687,19 +1657,31 @@ class TrafficApp(tk.Tk):
             for iid in sel:
                 db.set_review_status(int(iid), status)
         self.refresh_events()
+        # la liste est rechargée : garder la sélection (sinon « Expliquer cet
+        # événement » ou une 2e revue exigent de resélectionner la ligne)
+        kept = [iid for iid in sel if self.event_tree.exists(iid)]
+        if kept:
+            self.event_tree.selection_set(kept)
+            self.event_tree.see(kept[0])
 
     def _ask_csv(self, default_name):
         return filedialog.asksaveasfilename(title="Exporter en CSV", defaultextension=".csv",
                                             initialdir=PROJECT_ROOT / "results", initialfile=default_name,
                                             filetypes=[("CSV", "*.csv")])
 
+    def _ask_pdf(self, default_name):
+        return filedialog.asksaveasfilename(title="Rapport PDF", defaultextension=".pdf",
+                                            initialdir=PROJECT_ROOT / "results", initialfile=default_name,
+                                            filetypes=[("PDF", "*.pdf")])
+
     def export_events(self):
         db = self._db()
         if db is None:
             return
         with db:
-            events = db.list_events(**self._event_filters())
-            calib = {a["id"]: a["calibration_status"] for a in db.list_analyses()}
+            rows, analyses = self._filtered_events(db)
+        events = [e for e, _ in rows]
+        calib = {aid: a["calibration_status"] for aid, a in analyses.items()}
         path = self._ask_csv("evenements.csv")
         if path:
             stats.export_events_csv(events, path, calibration_status=calib)
@@ -721,6 +1703,34 @@ class TrafficApp(tk.Tk):
             stats.export_vehicles_csv(rows, path, calibration_status=calib)
             messagebox.showinfo("Export CSV", f"{len(rows)} véhicules exportés :\n{path}")
 
+    def export_report_pdf(self):
+        """Rapport PDF de l'analyse affichée (tableau de bord) ou sélectionnée (historique)."""
+        current = self._current_page()
+        aid = self._selected_analysis() if current == "history" else self._stats_analysis_id()
+        if aid is None:
+            messagebox.showinfo("Rapport PDF", "Aucune analyse sélectionnée.")
+            return
+        db = self._db()
+        if db is None:
+            return
+        with db:
+            analysis = db.get_analysis(aid)
+            vehicles = db.list_vehicles(aid)
+            events = db.list_events(analysis_id=aid)
+        path = self._ask_pdf(f"rapport_analyse_{aid}.pdf")
+        if path:
+            try:
+                period = max(1, int(self.period_var.get()))
+            except (tk.TclError, ValueError):
+                period = 60
+            controlled = self._controlled_videos()
+            natures = {e["id"]: event_nature(e, analysis, controlled) for e in events}
+            stats.export_report_pdf(path, analysis, vehicles, events, period,
+                                    speed_mode=analysis_speed_mode(analysis),
+                                    quality=analysis_quality(analysis), natures=natures,
+                                    report_text=self._analysis_report(analysis, vehicles, events))
+            messagebox.showinfo("Rapport PDF", f"Rapport enregistré :\n{path}")
+
     def open_output_dir(self):
         analysis_id = self._selected_analysis()
         cfg = self._load_config()
@@ -730,20 +1740,37 @@ class TrafficApp(tk.Tk):
         if analysis_id is not None and (target / f"analysis_{analysis_id:04d}").exists():
             target = target / f"analysis_{analysis_id:04d}"
         target.mkdir(parents=True, exist_ok=True)
+        self._open_path(target)
+
+    @staticmethod
+    def _open_path(target):
         if sys.platform == "win32":
-            os.startfile(target)  # noqa: S606 (ouverture de l'explorateur Windows)
+            os.startfile(target)  # noqa: S606 (ouverture avec l'application Windows associée)
         else:
             subprocess.Popen(["xdg-open", str(target)])
+
+    def explain_selected_event(self):
+        sel = self.event_tree.selection()
+        if not sel:
+            messagebox.showinfo("Historique", "Sélectionnez d'abord un événement.")
+            return
+        self.explain_tab.show_event(int(sel[0]))
+        self.notebook.select(self.explain_tab.frame)
 
     # ------------------------------------------------------------ statistiques
     def _stats_analysis_id(self):
         value = self.stats_analysis.get()
         return int(value.split(" ")[0]) if value else None
 
-    def _stats_data(self):
+    def _stats_data(self, interactive=True):
+        """``interactive=False`` (rafraîchissement automatique) : pas de boîte
+        modale si aucune analyse n'est enregistrée, seulement le texte de la page."""
         analysis_id = self._stats_analysis_id()
         if analysis_id is None:
-            messagebox.showinfo("Statistiques", "Aucune analyse enregistrée.")
+            if interactive:
+                messagebox.showinfo("Statistiques", "Aucune analyse enregistrée.")
+            else:
+                self.stats_text.set("Aucune analyse enregistrée dans la base de la configuration courante.")
             return None
         db = self._db()
         if db is None:
@@ -758,9 +1785,10 @@ class TrafficApp(tk.Tk):
             period = 60
         return analysis_id, analysis, vehicles, events, period
 
-    def refresh_stats(self):
-        data = self._stats_data()
+    def refresh_stats(self, interactive=True):
+        data = self._stats_data(interactive)
         if data is None:
+            self._reset_kpis()
             return
         analysis_id, analysis, vehicles, events, period = data
         counted = [v for v in vehicles if v["counted"]]
@@ -768,7 +1796,20 @@ class TrafficApp(tk.Tk):
         txt = (f"Analyse n°{analysis_id} — {Path(analysis['video_path']).name} — statut {analysis['status']}\n"
                f"Véhicules suivis : {len(vehicles)} • comptés (ligne) : {len(counted)} • "
                f"événements : {len(events)} {stats.stats_by_type(events) if events else ''}\n")
-        if speed["n_vehicles_with_speed"] and not analysis_shows_kmh(analysis):
+        counts = stats.alert_counts(events)
+        txt += (f"Alertes (rubriques séparées) : excès de vitesse (calibration vérifiée) "
+                f"{counts['excès_de_vitesse_calibration_vérifiée']} • vitesses indicatives "
+                f"(non validées, pas des infractions) {counts['vitesses_indicatives_non_validées']} • "
+                f"contresens {counts['contresens_potentiels']} • feu rouge "
+                f"{counts['feux_rouges_potentiels']}\n")
+        mode = analysis_speed_mode(analysis)
+        if speed["n_vehicles_with_speed"] and mode == SPEED_MODE_UNVERIFIED:
+            txt += (f"Vitesses médianes par véhicule ({speed['n_vehicles_with_speed']} véhicules), "
+                    "ESTIMATIONS NON VALIDÉES (* = calibration non vérifiée) : "
+                    f"moyenne {fmt_speed(speed['mean_kmh'], True, False)} km/h, "
+                    f"médiane {fmt_speed(speed['median_kmh'], True, False)}, "
+                    f"max {fmt_speed(speed['max_kmh'], True, False)}")
+        elif speed["n_vehicles_with_speed"] and mode == SPEED_MODE_MASKED:
             txt += ("Vitesses : masquées — calibration non validée "
                     f"(statut : {analysis['calibration_status']}). Estimations brutes dans les exports CSV.")
         elif speed["n_vehicles_with_speed"]:
@@ -778,7 +1819,66 @@ class TrafficApp(tk.Tk):
         else:
             txt += "Vitesses : indisponibles (aucune calibration ou aucune mesure)."
         self.stats_text.set(txt)
+        self._update_kpis(analysis, vehicles, counted, events, speed, mode, counts)
+        self.dashboard_page.subtitle.set(
+            f"Analyse n°{analysis_id} — {Path(analysis['video_path']).name} — "
+            f"{ANALYSIS_STATUS_FR.get(analysis['status'], analysis['status'])}. Données réelles de la base.")
         self._draw_charts(counted, events, vehicles, period)
+
+    def _reset_kpis(self):
+        for var, _label, sub in (self.dash_counted, self.dash_tracked, self.dash_speed_mean,
+                                 self.dash_speed_max, self.dash_alerts, self.dash_quality):
+            var.set("—")
+            sub.set("")
+
+    def _update_kpis(self, analysis, vehicles, counted, events, speed, mode, counts):
+        by_dir = stats.count_by(counted, "direction")
+        self.dash_counted[0].set(str(len(counted)))
+        self.dash_counted[2].set("ligne de comptage • " + (" / ".join(
+            f"{DIRECTION_FR.get(k, k)} {n}" for k, n in sorted(by_dir.items(), key=str)) or "—"))
+        self.dash_tracked[0].set(str(len(vehicles)))
+        by_class = stats.count_by(vehicles, "vehicle_class")
+        self.dash_tracked[2].set(", ".join(f"{k} {n}" for k, n in sorted(by_class.items())) or "—")
+        if not speed["n_vehicles_with_speed"]:
+            for kpi in (self.dash_speed_mean, self.dash_speed_max):
+                kpi[0].set("—")
+                kpi[2].set("aucune mesure (scène non calibrée ?)")
+        elif mode == SPEED_MODE_MASKED:
+            for kpi in (self.dash_speed_mean, self.dash_speed_max):
+                kpi[0].set("masquée")
+                kpi[2].set("calibration non validée")
+        else:
+            est = mode != SPEED_MODE_VERIFIED
+            pre = "~" if est else ""
+            self.dash_speed_mean[0].set(f"{pre}{speed['mean_kmh']:.0f} km/h")
+            self.dash_speed_max[0].set(f"{pre}{speed['max_kmh']:.0f} km/h")
+            note = (f"estimation (calibration non vérifiée) • {speed['n_vehicles_with_speed']} véh."
+                    if est else f"calibrée • {speed['n_vehicles_with_speed']} véhicules")
+            self.dash_speed_mean[2].set("moyenne des médianes • " + note)
+            self.dash_speed_max[2].set("max des médianes • " + note)
+        total = len(events)
+        self.dash_alerts[0].set(str(total))
+        parts = [f"contresens {counts['contresens_potentiels']}",
+                 f"feu rouge {counts['feux_rouges_potentiels']}",
+                 f"excès {counts['excès_de_vitesse_calibration_vérifiée']}",
+                 f"indicatives {counts['vitesses_indicatives_non_validées']}",
+                 f"congestion {sum(1 for e in events if e['event_type'] == CONGESTION)}"]
+        self.dash_alerts[2].set(" • ".join(parts))
+        self.dash_alerts[1].configure(foreground=theme.ORANGE if total else theme.TEXT)
+        quality = analysis_quality(analysis)
+        if quality:
+            n = quality.get("possible_double_counts", 0)
+            pairs = len(quality.get("duplicate_pairs", []))
+            self.dash_quality[0].set(str(n))
+            self.dash_quality[1].configure(foreground=theme.GREEN if not n else theme.ORANGE)
+            self.dash_quality[2].set(
+                f"double(s) comptage(s) possible(s) (paires d'ID superposées, à vérifier) • "
+                f"{pairs} paire(s) suspecte(s) au total" if pairs else
+                "aucune double détection suspectée")
+        else:
+            self.dash_quality[0].set("—")
+            self.dash_quality[1].configure(foreground=theme.TEXT)
+            self.dash_quality[2].set("diagnostic indisponible (ancienne analyse)")
 
     def _draw_charts(self, counted, events, vehicles, period):
         try:
@@ -789,34 +1889,57 @@ class TrafficApp(tk.Tk):
             return
         if self._canvas:
             self._canvas.get_tk_widget().destroy()
-        fig = Figure(figsize=(12, 4.6), dpi=90)
-        ax1, ax2, ax3 = fig.add_subplot(131), fig.add_subplot(132), fig.add_subplot(133)
+        fig = Figure(figsize=(10, 5.4), dpi=90)
+        ax1, ax2, ax3, ax4 = (fig.add_subplot(2, 2, i) for i in range(1, 5))
+        theme.style_figure(fig, (ax1, ax2, ax3, ax4))
+        from matplotlib.ticker import MaxNLocator
         by_class = stats.count_by(counted, "vehicle_class")
-        ax1.bar(list(by_class), list(by_class.values()), color="#1d3557")
+        ax1.bar(list(by_class), list(by_class.values()), color=theme.ACCENT, width=0.6)
         ax1.set_title("Véhicules comptés par catégorie")
+        by_dir = stats.count_by(counted, "direction")
+        ax2.bar([DIRECTION_FR.get(k, str(k)) for k in by_dir], list(by_dir.values()),
+                color="#818cf8", width=0.5)
+        ax2.set_title("Véhicules comptés par sens")
         by_type = stats.stats_by_type(events)
-        labels = [EVENT_LABELS_FR.get(k, k).replace(" (potentiel)", "") for k in by_type]
-        ax2.bar(labels, list(by_type.values()), color="#d62828")
-        ax2.set_title("Événements par type")
-        ax2.tick_params(axis="x", labelsize=8)
+        labels = [SHORT_LABELS.get(k, k) for k in by_type]
+        colors = [EVENT_ROW_COLORS.get(k, theme.MUTED) for k in by_type]
+        ax3.barh(labels, list(by_type.values()), color=colors, height=0.55)
+        ax3.set_title("Alertes potentielles par type")
+        ax3.grid(axis="x", color=theme.BORDER, alpha=0.8, linewidth=0.6)
+        ax3.grid(axis="y", visible=False)
         traffic = stats.traffic_by_period(vehicles, period)
         if traffic:
             starts = list(traffic)
             classes = sorted({c for g in traffic.values() for c in g})
             bottom = [0] * len(starts)
             x = [stats.period_label(s, period) for s in starts]
-            for cls in classes:
+            for i, cls in enumerate(classes):
                 vals = [traffic[s].get(cls, 0) for s in starts]
-                ax3.bar(x, vals, bottom=bottom, label=cls)
+                ax4.bar(x, vals, bottom=bottom, label=cls,
+                        color=theme.CHART_COLORS[i % len(theme.CHART_COLORS)])
                 bottom = [b + v for b, v in zip(bottom, vals)]
-            ax3.legend(fontsize=8)
-            ax3.tick_params(axis="x", labelrotation=45, labelsize=7)
-        ax3.set_title(f"Trafic par période de {period} s")
-        for ax in (ax1, ax2, ax3):
-            ax.grid(axis="y", alpha=0.3)
-        fig.tight_layout()
+            legend = ax4.legend(fontsize=7, facecolor=theme.PANEL, edgecolor=theme.BORDER)
+            for t in legend.get_texts():
+                t.set_color(theme.TEXT)
+            ax4.tick_params(axis="x", labelrotation=30, labelsize=7)
+        ax4.set_title(f"Trafic par période de {period} s (véhicules suivis)")
+        for ax, data in ((ax1, by_class), (ax2, by_dir), (ax3, by_type), (ax4, traffic)):
+            if not data:
+                ax.set_xticks([])
+                ax.set_yticks([])
+                ax.text(0.5, 0.5, "aucune donnée", ha="center", va="center", color=theme.MUTED,
+                        transform=ax.transAxes)
+                continue
+            (ax.xaxis if ax is ax3 else ax.yaxis).set_major_locator(MaxNLocator(integer=True))
+        for ax, data in ((ax1, by_class), (ax2, by_dir)):
+            if 0 < len(data) < 4:                 # barres d'épaisseur raisonnable
+                ax.set_xlim(-1.5, len(data) + 0.5)
+        if 0 < len(by_type) < 4:
+            ax3.set_ylim(-1.5, len(by_type) + 0.5)
+        fig.tight_layout(pad=1.6)
         self._canvas = FigureCanvasTkAgg(fig, master=self.chart_frame)
         self._canvas.draw()
+        self._canvas.get_tk_widget().configure(bg=theme.PANEL, highlightthickness=0)
         self._canvas.get_tk_widget().pack(fill="both", expand=True)
 
     def export_stats(self):
@@ -833,7 +1956,21 @@ class TrafficApp(tk.Tk):
 
     # ------------------------------------------------------------ fermeture
     def destroy(self):
-        # annule la boucle after() : évite « invalid command name ..._poll »
+        # annule les boucles after() : évite « invalid command name ..._poll »
+        for tab in (getattr(self, "assistant_tab", None), getattr(self, "explain_tab", None),
+                    getattr(self, "settings_page", None)):
+            if tab is not None:
+                tab.cancel()
+        player = getattr(self, "player", None)
+        if player is not None:
+            player.close()
+        for name in ("_resize_job",):
+            pending = getattr(self, name, None)
+            if pending is not None:
+                try:
+                    self.after_cancel(pending)
+                except tk.TclError:
+                    pass
         job, self._poll_job = getattr(self, "_poll_job", None), None
         if job is not None:
             try:

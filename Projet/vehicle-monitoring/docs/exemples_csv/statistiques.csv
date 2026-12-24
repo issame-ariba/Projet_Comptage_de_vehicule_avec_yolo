@@ -5,14 +5,17 @@
 1,comptage_par_sens,down,2
 1,comptage_par_sens,up,2
 1,événements_par_type,red_light,1
-1,événements_par_type,speeding,2
-1,événements_par_catégorie,car,3
-1,trafic_par_période_10s,00:00-00:10 car,1
-1,trafic_par_période_10s,00:10-00:20 car,2
-1,trafic_par_période_10s,00:20-00:30 car,1
-1,événements_par_période_10s,00:10-00:20 speeding,1
-1,événements_par_période_10s,00:20-00:30 red_light,1
-1,événements_par_période_10s,00:20-00:30 speeding,1
+1,événements_par_type,speeding_indicative,2
+1,alertes,excès_de_vitesse_calibration_vérifiée,0
+1,alertes,vitesses_indicatives_non_validées,2
+1,alertes,contresens_potentiels,0
+1,alertes,feux_rouges_potentiels,1
+1,alertes,congestions,0
+1,événements_par_catégorie,car,2
+1,événements_par_catégorie,truck,1
+1,trafic_par_période_60s,00:00-01:00 car,4
+1,événements_par_période_60s,00:00-01:00 red_light,1
+1,événements_par_période_60s,00:00-01:00 speeding_indicative,2
 1,vitesse,calibration_status,unverified
 1,vitesse,n_vehicles_with_speed,5
 1,vitesse,mean_kmh,8.7

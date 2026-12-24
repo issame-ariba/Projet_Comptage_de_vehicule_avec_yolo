@@ -128,10 +128,22 @@ def test_mauvais_sens_non_signale():
 
 
 def test_filtre_de_direction():
+    # m2 : le sens filtré est celui du point au sol au franchissement (ici vers
+    # le bas) ; le sens du suivi n'est qu'un repli. Avant m2, direction=None
+    # donnait 0 alerte même si le point au sol descendait réellement.
     det = RedLightViolationDetector(LINE, confirm_frames=1, allowed_directions={"down"})
-    assert run(det, YS_CROSS, ["red"] * 7, direction=None, since=-5) == []
+    assert len(run(det, YS_CROSS, ["red"] * 7, direction=None, since=-5)) == 1
     det = RedLightViolationDetector(LINE, confirm_frames=1, allowed_directions={"down"})
     assert len(run(det, YS_CROSS, ["red"] * 7, direction="down", since=-5)) == 1
+    det = RedLightViolationDetector(LINE, confirm_frames=1, allowed_directions={"up"})
+    assert run(det, YS_CROSS, ["red"] * 7, direction="down", since=-5) == []
+    # sens indéterminé (déplacement horizontal, aucun sens du suivi) : jamais signalé
+    vline = StopLine([[100, 0], [100, 200]], crossing_direction="right")
+    det = RedLightViolationDetector(vline, confirm_frames=1, allowed_directions={"down"})
+    events = []
+    for i, x in enumerate([80, 90, 95, 105, 110, 120]):
+        events += det.update([vehicle(1, 50, i / 10, x=x, direction=None)], light("red", i / 10, -5))
+    assert events == [] and det.crossings == 1
 
 
 def test_plusieurs_vehicules_independants():

@@ -31,9 +31,25 @@ DEFAULT_CONFIG = {
         # tracks.csv, la base SQLite et les exports CSV.
         # True = affichage des estimations suivies d'un astérisque.
         "show_unverified_kmh": False,
+        # Alertes de vitesse quand la calibration n'est PAS vérifiée :
+        # "indicative" (défaut) = événements « speeding_indicative » (Vitesse
+        #   indicative), jamais présentés comme des excès de vitesse ;
+        # "off" = aucune alerte de vitesse (estimations conservées dans
+        #   tracks.csv et la table vehicles).
+        # Calibration "verified" : événements « speeding » normaux.
+        "unverified_alerts": "indicative",
         "limit_kmh": 50.0,
         "margin_kmh": 5.0,
         "min_consecutive": 5,
+        # Stabilisation temporelle (membre 4, en aval du membre 3) : médiane
+        # glissante des N dernières estimations brutes d'un véhicule, utilisée
+        # pour la comparaison à la limite et l'affichage. 1 = pas de lissage.
+        # Les valeurs brutes du membre 3 restent dans tracks.csv (speed_kmh).
+        "smoothing_window": 5,
+        # true = limit_kmh est un réglage de DÉMONSTRATION (pour faire
+        # apparaître des alertes), pas la limite réglementaire de la scène :
+        # affiché « Limite DEMO » dans la vidéo et recopié dans les événements.
+        "demo_limit": False,
     },
     "traffic_light": {
         # "off" | "hsv" (couleur dans une ROI) | "schedule" (cycle simulé)
@@ -72,6 +88,51 @@ DEFAULT_CONFIG = {
         # la boîte) y est. None = toute l'image (comportement d'origine).
         "zone": None,
     },
+    # Circulation à contresens (membre 4). None = règle désactivée.
+    # Le sens autorisé est défini VOIE PAR VOIE selon la scène : « up » ou
+    # « down » ne signifie jamais à lui seul « contresens ». Exemple :
+    # {"lanes": [{"name": "voie droite", "zone": [[400, 0], [768, 0], [768, 432], [400, 432]],
+    #             "allowed_direction": "down"}],
+    #  "min_displacement_px": 20, "min_observations": 5, "window": 5,
+    #  "max_angle_deg": 45, "max_gap_frames": 5}
+    # - zone : polygone en pixels (point au sol), null = toute l'image ;
+    # - allowed_direction : "down" | "up" | "left" | "right" | [dx, dy] (pixels) ;
+    # - window : écart (en observations du même ID) entre les deux positions comparées ;
+    # - min_displacement_px : déplacement minimal sur cet écart (en deçà :
+    #   tremblement de boîte ou arrêt, aucune conclusion) ;
+    # - min_observations : observations à contresens CONSÉCUTIVES exigées ;
+    # - max_angle_deg : écart angulaire maximal avec le sens interdit ;
+    # - max_gap_frames : absence au-delà de laquelle l'historique d'un ID repart de zéro ;
+    # - duplicate_iou (0.8) : une boîte qui recouvre (IoU >=) celle d'un véhicule DÉJÀ
+    #   signalé à la même image est une double détection : pas de 2e alerte
+    #   (null = contrôle désactivé).
+    # Conseil (vraies vidéos) : min_observations > window. Un saut isolé de la boîte
+    # (occultation, boîte qui passe sur un autre véhicule) fausse exactement
+    # « window » comparaisons ; avec min_observations > window il ne peut pas
+    # déclencher seul une alerte (fausse alerte observée sur l'A40 avec 5/5).
+    "wrong_way": None,
+    # Assistant documentaire (RAG) local, voir docs/RAG.md.
+    "rag": {
+        # Liste des sources et de leur catégorie (technique / reglementaire /
+        # pedagogique). Seuls les fichiers listés sont indexés.
+        "manifest": "docs/rag/sources.json",
+        "index_dir": "results/rag_index",
+        # "tfidf" : vecteurs lexicaux calculés localement (numpy, sans modèle) ;
+        # "ollama" : modèle d'embeddings servi par un Ollama local (ex. bge-m3).
+        "embedding_backend": "tfidf",
+        "embedding_model": "bge-m3",
+        # "none" : recherche documentaire seule (passages cités, aucune réponse
+        # rédigée) ; "ollama" : réponse rédigée par un LLM local à partir des passages.
+        "llm_backend": "none",
+        "llm_model": "qwen2.5:1.5b",
+        "ollama_url": "http://127.0.0.1:11434",
+        "top_k": 5,
+        # Score minimal (cosinus) d'un passage pour être utilisé ; null = valeur
+        # par défaut du type d'embeddings (tfidf 0.08, ollama 0.45).
+        "min_score": None,
+        "chunk_size": 900,
+        "chunk_overlap": 150,
+    },
     "output": {
         "dir": "results",
         "db_path": "results/traffic_history.db",
@@ -81,6 +142,7 @@ DEFAULT_CONFIG = {
 }
 
 LIGHT_MODES = ("off", "hsv", "schedule", "manual")
+UNVERIFIED_ALERT_MODES = ("indicative", "off")
 LIGHT_STATES = ("red", "yellow", "green")
 DIRECTIONS = ("down", "up", "left", "right")
 # Sens produits par le suivi du membre 2 (déplacement vertical uniquement).
@@ -102,8 +164,9 @@ def _deep_merge(base, override):
 
 
 def _point(value, name):
+    # bool est un sous-type de int en Python : True/False ne sont pas des coordonnées
     if not (isinstance(value, (list, tuple)) and len(value) == 2
-            and all(isinstance(v, (int, float)) for v in value)):
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)):
         raise ConfigError(f"{name} doit être un point [x, y], reçu : {value!r}")
     return [float(value[0]), float(value[1])]
 
@@ -133,6 +196,14 @@ def validate_config(cfg):
         raise ConfigError("speed.margin_kmh >= 0 et speed.min_consecutive >= 1.")
     if not isinstance(speed.get("show_unverified_kmh"), bool):
         raise ConfigError("speed.show_unverified_kmh doit valoir true ou false.")
+    if not isinstance(speed.get("demo_limit"), bool):
+        raise ConfigError("speed.demo_limit doit valoir true ou false.")
+    sw =speed.get("smoothing_window")
+    if isinstance(sw, bool) or not isinstance(sw, int) or sw < 1:
+        raise ConfigError(f"speed.smoothing_window doit être un entier >= 1, reçu : {sw!r}")
+    if speed.get("unverified_alerts") not in UNVERIFIED_ALERT_MODES:
+        raise ConfigError(f"speed.unverified_alerts doit valoir l'une de {UNVERIFIED_ALERT_MODES}, "
+                          f"reçu : {speed.get('unverified_alerts')!r}")
 
     light = cfg["traffic_light"]
     if light["mode"] not in LIGHT_MODES:
@@ -179,6 +250,17 @@ def validate_config(cfg):
                 "violations.allowed_directions doit être null ou une liste non vide, "
                 f"sans doublon, de valeurs parmi {TRACK_DIRECTIONS} (sens fournis par "
                 f"le suivi), reçu : {directions!r}")
+        # Ligne d'arrêt plutôt horizontale franchie vers le haut/bas : le sens du
+        # point au sol au franchissement vaut crossing_direction ; s'il est exclu
+        # de allowed_directions, aucune alerte feu rouge ne serait jamais possible.
+        if isinstance(stop, dict) and stop.get("after_point") is None:
+            cross = stop.get("crossing_direction", "down")
+            (ax, ay), (bx, by) = stop["points"]
+            if cross in TRACK_DIRECTIONS and abs(bx - ax) >= abs(by - ay) and cross not in directions:
+                raise ConfigError(
+                    f"Configuration contradictoire : stop_line.crossing_direction = {cross!r} "
+                    f"mais violations.allowed_directions = {directions!r} ; aucun passage au "
+                    "feu rouge ne pourrait être signalé.")
 
     cong = cfg["congestion"]
     if not 0 <= cong["low_threshold"] < cong["high_threshold"]:
@@ -190,12 +272,105 @@ def validate_config(cfg):
         if not isinstance(zone, list) or len(zone) < 3:
             raise ConfigError("congestion.zone doit être null ou une liste d'au moins "
                               "3 points [x, y] en pixels.")
-        pts = [_point(p, f"congestion.zone[{i}]") for i, p in enumerate(zone)]
-        area2 = sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1]
-                    for i in range(len(pts)))
-        if abs(area2) < 1e-9:
-            raise ConfigError("congestion.zone : polygone d'aire nulle (points alignés).")
+        for i, p in enumerate(zone):
+            _point(p, f"congestion.zone[{i}]")
+        from src.congestion import CongestionZone   # même règle que la classe
+        try:
+            CongestionZone.validate(zone)
+        except ValueError as exc:
+            raise ConfigError(f"congestion.zone : {exc}") from None
+    _validate_wrong_way(cfg.get("wrong_way"))
+    _validate_rag(cfg.get("rag"))
     return cfg
+
+
+WRONG_WAY_DEFAULTS = {"min_displacement_px": 20.0, "min_observations": 5, "window": 5,
+                      "max_angle_deg": 45.0, "max_gap_frames": 5, "duplicate_iou": 0.8}
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_wrong_way(ww):
+    """Valide la section wrong_way et complète les paramètres absents."""
+    if ww is None:
+        return
+    if not isinstance(ww, dict):
+        raise ConfigError("wrong_way doit être null ou un objet.")
+    for key, value in WRONG_WAY_DEFAULTS.items():
+        ww.setdefault(key, value)
+    lanes = ww.get("lanes")
+    if not isinstance(lanes, list) or not lanes:
+        raise ConfigError("wrong_way.lanes doit être une liste non vide de voies "
+                          "{name, zone, allowed_direction}.")
+    names = set()
+    from src.congestion import CongestionZone   # même règle de polygone que la congestion
+    for i, lane in enumerate(lanes):
+        where = f"wrong_way.lanes[{i}]"
+        if not isinstance(lane, dict):
+            raise ConfigError(f"{where} doit être un objet.")
+        name = lane.get("name") or f"voie {i + 1}"
+        if name in names:
+            raise ConfigError(f"{where}.name : nom de voie en double ({name!r}).")
+        names.add(name)
+        direction = lane.get("allowed_direction")
+        if isinstance(direction, str):
+            if direction not in DIRECTIONS:
+                raise ConfigError(f"{where}.allowed_direction parmi {DIRECTIONS} ou [dx, dy], "
+                                  f"reçu : {direction!r}")
+        else:
+            dx, dy = _point(direction, f"{where}.allowed_direction")
+            if dx == 0 and dy == 0:
+                raise ConfigError(f"{where}.allowed_direction : vecteur nul.")
+        zone = lane.get("zone")
+        if zone is not None:
+            if not isinstance(zone, list) or len(zone) < 3:
+                raise ConfigError(f"{where}.zone doit être null ou une liste d'au moins "
+                                  "3 points [x, y] en pixels.")
+            for j, p in enumerate(zone):
+                _point(p, f"{where}.zone[{j}]")
+            try:
+                CongestionZone.validate(zone)
+            except ValueError as exc:
+                raise ConfigError(f"{where}.zone : {exc}") from None
+    if not _number(ww["min_displacement_px"]) or ww["min_displacement_px"] <= 0:
+        raise ConfigError("wrong_way.min_displacement_px doit être > 0 (pixels).")
+    for key in ("min_observations", "window", "max_gap_frames"):
+        v = ww[key]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError(f"wrong_way.{key} doit être un entier >= 1.")
+    if not _number(ww["max_angle_deg"]) or not 0 < ww["max_angle_deg"] < 90:
+        raise ConfigError("wrong_way.max_angle_deg doit être dans ]0, 90[.")
+    dup = ww["duplicate_iou"]
+    if dup is not None and (not _number(dup) or not 0 < dup <= 1):
+        raise ConfigError("wrong_way.duplicate_iou doit être null ou dans ]0, 1].")
+
+
+RAG_EMBEDDING_BACKENDS = ("tfidf", "ollama")
+RAG_LLM_BACKENDS = ("none", "ollama")
+
+
+def _validate_rag(rag):
+    if not isinstance(rag, dict):
+        raise ConfigError("rag doit être un objet.")
+    if rag.get("embedding_backend") not in RAG_EMBEDDING_BACKENDS:
+        raise ConfigError(f"rag.embedding_backend parmi {RAG_EMBEDDING_BACKENDS}.")
+    if rag.get("llm_backend") not in RAG_LLM_BACKENDS:
+        raise ConfigError(f"rag.llm_backend parmi {RAG_LLM_BACKENDS}.")
+    for key in ("manifest", "index_dir", "embedding_model", "llm_model", "ollama_url"):
+        if not isinstance(rag.get(key), str) or not rag[key].strip():
+            raise ConfigError(f"rag.{key} doit être un texte non vide.")
+    for key, low in (("top_k", 1), ("chunk_size", 200)):
+        v = rag.get(key)
+        if not isinstance(v, int) or isinstance(v, bool) or v < low:
+            raise ConfigError(f"rag.{key} doit être un entier >= {low}.")
+    ov = rag.get("chunk_overlap")
+    if not isinstance(ov, int) or isinstance(ov, bool) or not 0 <= ov < rag["chunk_size"] // 2:
+        raise ConfigError("rag.chunk_overlap doit être un entier >= 0 et < chunk_size / 2.")
+    ms = rag.get("min_score")
+    if ms is not None and (not isinstance(ms, (int, float)) or isinstance(ms, bool) or not 0 <= ms < 1):
+        raise ConfigError("rag.min_score doit être null ou un nombre dans [0, 1[.")
 
 
 def load_config(path=None):

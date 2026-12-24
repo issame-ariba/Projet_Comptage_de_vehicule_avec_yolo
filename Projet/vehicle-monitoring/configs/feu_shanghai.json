@@ -1,0 +1,8 @@
+{
+  "_commentaire": "Scene : videos/input/feu_shanghai.webm (Wikimedia Commons, CC0, voir docs/VIDEOS_TEST.md). Carrefour a Shanghai filme camera a la main : feu avec decompte (rouge puis vert). Sert UNIQUEMENT a tester la lecture HSV de l'etat du feu sur une vraie video (ROI = feu central). La camera bouge (environ 30 a 70 px) : le feu sort de la ROI fixe entre ~2,3 s et ~8,8 s, l'etat lu est alors 'unknown' (comportement prudent attendu). Le trafic traverse lateralement et aucune ligne d'arret n'est visible : pas de ligne d'arret, donc aucune infraction feu rouge possible ici. Pas de calibration, aucune vitesse.",
+  "line_y": 600,
+  "calibration": null,
+  "traffic_light": {"mode": "hsv", "roi": [833, 305, 870, 400]},
+  "stop_line": null,
+  "congestion": {"low_threshold": 4, "high_threshold": 8, "slow_speed_kmh": 10.0, "min_duration_s": 5.0}
+}

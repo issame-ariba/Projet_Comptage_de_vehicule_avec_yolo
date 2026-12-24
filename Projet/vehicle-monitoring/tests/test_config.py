@@ -91,3 +91,13 @@ def test_nouvelles_cles_valides(tmp_path):
 def test_nouvelles_cles_invalides(tmp_path, bad, message):
     with pytest.raises(ConfigError, match=message):
         load_config(write(tmp_path, bad))
+
+
+
+@pytest.mark.parametrize("bad", [
+    {"stop_line": {"points": [[True, 0], [100, 0]]}},
+    {"calibration": {"image_points": [[0, 0], [1, 0], [1, 1], [0, False]], "width_m": 1, "length_m": 1}},
+])
+def test_booleens_refuses_comme_coordonnees(tmp_path, bad):
+    with pytest.raises(ConfigError, match="point"):
+        load_config(write(tmp_path, bad))

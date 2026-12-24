@@ -8,6 +8,7 @@ Les fonctions de calcul travaillent sur des listes de dicts (lignes SQLite ou
 événements en mémoire) : elles sont testables sans base de données.
 """
 import csv
+import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -17,7 +18,9 @@ import numpy as np
 EVENT_CSV_COLUMNS = ["analysis_id", "event_id", "event_type", "video_time_s", "frame_index",
                      "track_id", "vehicle_class", "speed_kmh", "speed_limit_kmh",
                      "light_state", "confidence", "snapshot_path", "review_status",
-                     "calibration_status"]
+                     "details_json", "calibration_status"]
+# details_json : détails de l'événement en JSON (ex. contresens : sens observé,
+# sens autorisé, voie, déplacement ; vitesse : fenêtre de lissage, valeurs brutes).
 VEHICLE_CSV_COLUMNS = ["analysis_id", "track_id", "vehicle_class", "first_time_s",
                        "last_time_s", "direction", "counted", "counted_time_s",
                        "last_speed_kmh", "max_speed_kmh", "median_speed_kmh",
@@ -33,6 +36,14 @@ class VehicleAggregator:
 
     Les vitesses sont celles fournies par le membre 3 : on ne fait que les
     agréger (dernière, maximale, médiane des valeurs disponibles).
+
+    Catégorie et sens (source de vérité commune avec le tracker du membre 2) :
+    - véhicule COMPTÉ : catégorie et sens de l'image du franchissement de la
+      ligne, c'est-à-dire exactement les valeurs que ``VehicleTrackerCounter``
+      ajoute à ``by_class`` / ``by_direction``. Ils sont figés : un tremblement
+      ou un changement de sens après le franchissement ne les modifie pas ;
+    - véhicule NON compté : catégorie majoritaire et dernier sens observé
+      (descriptif, n'entre dans aucun comptage).
     """
 
     def __init__(self):
@@ -44,7 +55,8 @@ class VehicleAggregator:
             d = self._data.setdefault(v["id"], {
                 "track_id": v["id"], "classes": Counter(), "first_time_s": v["timestamp"],
                 "last_time_s": v["timestamp"], "direction": None, "counted": False,
-                "counted_time_s": None, "speeds": []})
+                "counted_time_s": None, "counted_class": None, "counted_direction": None,
+                "speeds": []})
             d["classes"][v["class"]] += 1
             d["last_time_s"] = v["timestamp"]
             if v.get("direction"):
@@ -52,7 +64,9 @@ class VehicleAggregator:
             if v.get("speed_kmh") is not None:
                 d["speeds"].append(float(v["speed_kmh"]))
             if v["id"] in counted_now and not d["counted"]:
+                # valeurs du franchissement (celles comptées par le tracker), figées
                 d["counted"], d["counted_time_s"] = True, v["timestamp"]
+                d["counted_class"], d["counted_direction"] = v["class"], v.get("direction")
 
     def get(self, track_id):
         return self._row(self._data[track_id]) if track_id in self._data else None
@@ -60,13 +74,17 @@ class VehicleAggregator:
     @staticmethod
     def _row(d):
         speeds = d["speeds"]
+        if d["counted"]:      # source de vérité : le franchissement (comme le tracker)
+            vehicle_class, direction = d["counted_class"], d["counted_direction"]
+        else:                 # descriptif : catégorie majoritaire, dernier sens observé
+            vehicle_class = d["classes"].most_common(1)[0][0] if d["classes"] else None
+            direction = d["direction"]
         return {
             "track_id": d["track_id"],
-            # catégorie la plus fréquente sur la durée du suivi
-            "vehicle_class": d["classes"].most_common(1)[0][0] if d["classes"] else None,
+            "vehicle_class": vehicle_class,
             "first_time_s": round(d["first_time_s"], 3),
             "last_time_s": round(d["last_time_s"], 3),
-            "direction": d["direction"], "counted": d["counted"],
+            "direction": direction, "counted": d["counted"],
             "counted_time_s": None if d["counted_time_s"] is None else round(d["counted_time_s"], 3),
             "last_speed_kmh": round(speeds[-1], 1) if speeds else None,
             "max_speed_kmh": round(max(speeds), 1) if speeds else None,
@@ -130,6 +148,21 @@ def speed_summary(vehicles):
             "median_kmh": round(float(np.median(speeds)), 1), "max_kmh": round(max(speeds), 1)}
 
 
+# Compteurs d'alertes SÉPARÉS (un excès vérifié, une vitesse indicative et un
+# contresens ne sont jamais additionnés sous une même rubrique).
+ALERT_COUNT_KEYS = (("speeding", "excès_de_vitesse_calibration_vérifiée"),
+                    ("speeding_indicative", "vitesses_indicatives_non_validées"),
+                    ("wrong_way", "contresens_potentiels"),
+                    ("red_light", "feux_rouges_potentiels"),
+                    ("congestion", "congestions"))
+
+
+def alert_counts(events):
+    """Nombre d'événements par rubrique d'alerte (0 si aucun)."""
+    by_type = stats_by_type(events)
+    return {label: by_type.get(etype, 0) for etype, label in ALERT_COUNT_KEYS}
+
+
 def summary_rows(analysis_id, vehicles, events, period_s=60, calibration_status=None):
     """Toutes les statistiques sous forme de lignes (dimension, clé, valeur).
 
@@ -145,6 +178,8 @@ def summary_rows(analysis_id, vehicles, events, period_s=60, calibration_status=
         rows.append((analysis_id, "comptage_par_sens", k, n))
     for k, n in sorted(stats_by_type(events).items()):
         rows.append((analysis_id, "événements_par_type", k, n))
+    for k, n in alert_counts(events).items():
+        rows.append((analysis_id, "alertes", k, n))
     for k, n in sorted(stats_by_category([e for e in events if e.get("track_id") is not None]).items()):
         rows.append((analysis_id, "événements_par_catégorie", k, n))
     for start, groups in traffic_by_period(vehicles, period_s).items():
@@ -193,8 +228,17 @@ def _with_calibration(rows, calibration_status):
     return out
 
 
+def _with_details_json(events):
+    out = []
+    for e in events:
+        if "details_json" not in e:
+            e = {**e, "details_json": json.dumps(e.get("details") or {}, ensure_ascii=False)}
+        out.append(e)
+    return out
+
+
 def export_events_csv(events, path, calibration_status=None):
-    return _write_csv(_with_calibration(events, calibration_status), path,
+    return _write_csv(_with_calibration(_with_details_json(events), calibration_status), path,
                       EVENT_CSV_COLUMNS, {"event_id": "id"})
 
 
@@ -204,3 +248,92 @@ def export_vehicles_csv(vehicles, path, calibration_status=None):
 
 def export_stats_csv(rows, path):
     return _write_csv(rows, path, STATS_CSV_COLUMNS)
+
+
+# ----------------------------------------------------------------- rapport PDF
+EVENT_SHORT_FR = {"red_light": "Feu rouge", "speeding": "Excès de vitesse",
+                  "speeding_indicative": "Vitesse indicative", "congestion": "Congestion",
+                  "wrong_way": "Contresens"}
+
+
+def _pdf_speed(value, speed_mode):
+    if value is None:
+        return "—"
+    if speed_mode == "masked":
+        return "masquée"
+    return f"{value:.1f}" + ("" if speed_mode == "verified" else "*")
+
+
+def export_report_pdf(path, analysis, vehicles, events, period_s=60, speed_mode="masked",
+                      quality=None, natures=None, report_text=""):
+    """Rapport PDF d'une analyse (matplotlib, sans dépendance supplémentaire) :
+    page 1 = synthèse + graphiques ; pages suivantes = tableau des événements.
+    Les km/h suivent le mode d'affichage (``*`` = estimation non validée)."""
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.figure import Figure
+
+    natures = natures or {}
+    counted = [v for v in vehicles if v.get("counted")]
+    by_class = count_by(counted, "vehicle_class")
+    by_type = stats_by_type(events)
+    speed = speed_summary(vehicles)
+    with PdfPages(path) as pdf:
+        fig = Figure(figsize=(8.27, 11.69))            # A4 portrait
+        fig.text(0.07, 0.955, "Rapport d'analyse — surveillance du trafic routier",
+                 fontsize=15, weight="bold")
+        fig.text(0.07, 0.935, "Alertes POTENTIELLES à vérifier par un humain ; ce rapport n'est pas "
+                 "un constat officiel.", fontsize=8, color="#9a3412")
+        lines = (report_text or "").splitlines()
+        if speed["n_vehicles_with_speed"] and speed_mode != "masked":
+            lines.append(f"Vitesses (médiane par véhicule, {speed['n_vehicles_with_speed']} véhicules) : "
+                         f"moyenne {_pdf_speed(speed['mean_kmh'], speed_mode)} km/h, max "
+                         f"{_pdf_speed(speed['max_kmh'], speed_mode)} km/h"
+                         + ("  (* = estimation, calibration non vérifiée)" if speed_mode != "verified" else ""))
+        import textwrap
+        wrapped = [w for line in lines for w in (textwrap.wrap(line, 105) or [""])]
+        fig.text(0.07, 0.915, "\n".join(wrapped[:22]), fontsize=7.5, va="top", family="monospace")
+        ax1 = fig.add_axes([0.09, 0.36, 0.38, 0.22])
+        ax1.bar(list(by_class), list(by_class.values()), color="#0e7490")
+        ax1.set_title("Véhicules comptés par catégorie", fontsize=9)
+        ax2 = fig.add_axes([0.58, 0.36, 0.36, 0.22])
+        ax2.barh([EVENT_SHORT_FR.get(k, k) for k in by_type], list(by_type.values()), color="#b45309")
+        ax2.set_title("Alertes potentielles par type", fontsize=9)
+        ax3 = fig.add_axes([0.09, 0.07, 0.85, 0.22])
+        traffic = traffic_by_period(vehicles, period_s)
+        if traffic:
+            starts = list(traffic)
+            classes = sorted({c for g in traffic.values() for c in g})
+            bottom = [0] * len(starts)
+            x = [period_label(s, period_s) for s in starts]
+            for cls in classes:
+                vals = [traffic[s].get(cls, 0) for s in starts]
+                ax3.bar(x, vals, bottom=bottom, label=cls)
+                bottom = [b + v for b, v in zip(bottom, vals)]
+            ax3.legend(fontsize=7)
+            ax3.tick_params(axis="x", labelrotation=30, labelsize=7)
+        ax3.set_title(f"Trafic par période de {period_s} s (véhicules suivis)", fontsize=9)
+        for ax in (ax1, ax2, ax3):
+            ax.tick_params(labelsize=7)
+            ax.grid(axis="y", alpha=0.3)
+        pdf.savefig(fig)
+        rows = [(str(e["id"]), f"{(e.get('video_time_s') or 0):.2f}",
+                 EVENT_SHORT_FR.get(e["event_type"], e["event_type"]),
+                 "—" if e.get("track_id") is None else str(e["track_id"]), e.get("vehicle_class") or "—",
+                 "—" if e["event_type"] == "wrong_way" else _pdf_speed(e.get("speed_kmh"), speed_mode),
+                 natures.get(e["id"], ""), e.get("review_status") or "") for e in events]
+        header = ("N°", "Temps (s)", "Type", "ID", "Catégorie", "km/h", "Nature", "Revue")
+        per_page = 38
+        for start in range(0, len(rows), per_page) if rows else []:
+            fig = Figure(figsize=(8.27, 11.69))
+            fig.text(0.07, 0.955, f"Événements (analyse n°{analysis['id']}) — "
+                     f"{start + 1} à {min(start + per_page, len(rows))} sur {len(rows)}",
+                     fontsize=12, weight="bold")
+            ax = fig.add_axes([0.05, 0.05, 0.9, 0.87])
+            ax.axis("off")
+            table = ax.table(cellText=rows[start:start + per_page], colLabels=header, loc="upper center",
+                             colWidths=[0.07, 0.1, 0.18, 0.07, 0.12, 0.1, 0.22, 0.12])
+            table.auto_set_font_size(False)
+            table.set_fontsize(7.5)
+            table.scale(1, 1.35)
+            pdf.savefig(fig)
+    return path

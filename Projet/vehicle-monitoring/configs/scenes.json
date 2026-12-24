@@ -1,0 +1,62 @@
+{
+  "_commentaire": "Catalogue des scenes de demonstration : chaque entree associe une video de videos/input/ a SA configuration (chemins relatifs a la racine du projet). Utilise par l'interface (liste « Scene »). Les videos ne sont pas versionnees : voir docs/VIDEOS_TEST.md pour les sources, licences et le telechargement.",
+  "scenes": [
+    {
+      "id": "parking_demo",
+      "titre": "Parking (demo initiale)",
+      "video": "videos/input/car-detection.mp4",
+      "config": "config.demo.json",
+      "usage": "Non-regression : comptage, feu SIMULE. Calibration non verifiee : km/h estimes (~ est.) si la preference de l'interface est active, sinon masques."
+    },
+    {
+      "id": "parking_vitesses",
+      "titre": "Parking - vitesse par vehicule",
+      "video": "videos/input/car-detection.mp4",
+      "config": "configs/parking_vitesses.json",
+      "usage": "Vitesse estimee par vehicule (*), statut, limite DEMO 10 km/h, alertes indicatives."
+    },
+    {
+      "id": "autoroute_a40",
+      "titre": "Autoroute A40 - vitesses",
+      "video": "videos/input/autoroute_a40_dortmund.webm",
+      "config": "configs/autoroute_a40.json",
+      "usage": "Vitesse individuelle (*), limite DEMO 100 km/h, depassement indicatif, comptage 2 sens."
+    },
+    {
+      "id": "autoroute_a40_inverse",
+      "titre": "A40 inversee - contresens (sequence CONTROLEE)",
+      "video": "videos/input/autoroute_a40_dortmund_inverse.mp4",
+      "config": "configs/autoroute_a40.json",
+      "usage": "Video A40 lue a l'envers (tools/inverser_video.py) : contresens provoque, PAS une infraction filmee.",
+      "controlee": true
+    },
+    {
+      "id": "feu_gau",
+      "titre": "Feu Gau-Bischofsheim (jaune puis rouge)",
+      "video": "videos/input/feu_gau_bischofsheim.webm",
+      "config": "configs/feu_gau_bischofsheim.json",
+      "usage": "Lecture HSV reelle du feu (jaune puis rouge), ligne d'arret ; aucun franchissement au rouge observe."
+    },
+    {
+      "id": "feu_shanghai",
+      "titre": "Feu Shanghai (rouge puis vert)",
+      "video": "videos/input/feu_shanghai.webm",
+      "config": "configs/feu_shanghai.json",
+      "usage": "Lecture HSV reelle (rouge puis vert) ; camera a la main : etat inconnu quand le feu sort de la ROI."
+    },
+    {
+      "id": "rue_munich",
+      "titre": "Rue a Munich (suivi, comptage)",
+      "video": "videos/input/rue_munich_sendling.webm",
+      "config": "configs/rue_munich_sendling.json",
+      "usage": "Detection multi-categories, suivi, comptage ; camera a la main : comptage indicatif."
+    },
+    {
+      "id": "trafic_dense_cuttack",
+      "titre": "Trafic dense Cuttack (cas d'echec)",
+      "video": "videos/input/trafic_dense_cuttack.webm",
+      "config": "configs/trafic_dense_cuttack.json",
+      "usage": "Congestion NON validee : le modele ne detecte qu'une petite partie des vehicules de cette scene."
+    }
+  ]
+}

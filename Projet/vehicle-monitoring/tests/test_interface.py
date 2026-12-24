@@ -46,7 +46,9 @@ def test_controleur_lancement_et_arret():
     assert c.is_running()
     with pytest.raises(RuntimeError):
         c.start("v.mp4", {})                     # une seule analyse à la fois
-    assert _wait(lambda: c.take_latest() is not None)
+    # attendre que l'image 2 (celle qui émet l'événement) soit passée avant
+    # d'arrêter : sinon course entre l'arrêt et l'émission (test instable)
+    assert _wait(lambda: (c.take_latest() or (None, {"frame": -1}))[1]["frame"] >= 3)
     c.stop()
     c.join(5)
     assert not c.is_running()
@@ -119,7 +121,8 @@ def test_interface_lancer_consulter_historique_statistiques(app):
     assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
     assert app.kpi_total.get() == "2"
     alerts = [app.alert_tree.item(i, "values") for i in app.alert_tree.get_children()]
-    assert {a[1] for a in alerts} == {"Feu rouge", "Excès de vitesse"}
+    # calibration « unverified » (scène synthétique) : dépassement = vitesse indicative (I2)
+    assert {a[1] for a in alerts} == {"Feu rouge", "Vitesse indicative"}
     assert len(app.vehicle_tree.get_children()) == 2
     # historique
     assert len(app.analysis_tree.get_children()) == 1
@@ -187,15 +190,18 @@ def test_statistiques_suivent_la_nouvelle_analyse(app):
 
 
 def test_km_h_masques_si_calibration_non_validee(app):
-    """Scène synthétique avec calibration « unverified » : aucun km/h affiché."""
+    """Scène synthétique avec calibration « unverified » : aucun km/h affiché
+    quand la préférence « Afficher les vitesses estimées » de l'interface est
+    désactivée (elle est active par défaut depuis la version finale)."""
+    app.settings["show_estimated_speeds"] = False
     app.start_analysis()
     assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
     rows = [app.vehicle_tree.item(i, "values") for i in app.vehicle_tree.get_children()]
     assert rows and all(r[4] in ("masquée", "—") and r[5] in ("masquée", "—") for r in rows)
     assert "masquées" in app.speed_note.get()
-    assert "NON validées" in app.alert_note.get()          # excès de vitesse non présentés comme fiables
+    assert "PAS des excès de vitesse" in app.alert_note.get()  # dépassements non présentés comme infractions (I2)
     speeding = [app.alert_tree.item(i, "values") for i in app.alert_tree.get_children()
-                if app.alert_tree.item(i, "values")[1] == "Excès de vitesse"]
+                if app.alert_tree.item(i, "values")[1] == "Vitesse indicative"]
     assert speeding and speeding[0][4] == "masquée"
     app.analysis_tree.selection_set(app.analysis_tree.get_children()[0])
     app.refresh_events()
@@ -225,3 +231,76 @@ def test_boutons_export_csv_avec_statut_de_calibration(app, tmp_path, monkeypatc
     assert outputs["v"] and {r["calibration_status"] for r in outputs["v"]} == {"unverified"}
     assert {"vitesse", "calibration_status", "unverified"} <= {
         v for r in outputs["s"] if r["key"] == "calibration_status" for v in (r["dimension"], r["key"], r["value"])}
+
+
+
+def _app_with(tmp_path, **overrides):
+    import tkinter as tk
+    from src.interface import TrafficApp
+    cfg = scene_config(tmp_path, **overrides)
+    cfg_path = tmp_path / "cfg_mode.json"
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    try:
+        app = TrafficApp(config_path=cfg_path, video_path=make_video(tmp_path / "scene.mp4"))
+    except tk.TclError as exc:
+        pytest.skip(f"Pas d'affichage disponible : {exc}")
+    app.withdraw()
+    app.controller.session_factory = lambda video, c: AnalysisSession(video, c, detector=FakeDetector())
+    return app
+
+
+@pytest.mark.parametrize("speed, star", [
+    ({"calibration_status": "unverified", "show_unverified_kmh": True}, True),
+    ({"calibration_status": "verified"}, False),
+])
+def test_km_h_affiches_marques_selon_la_calibration(tmp_path, speed, star):
+    """m1 : en mode « estimations affichées », CHAQUE km/h porte « * » (alertes,
+    véhicules, historique, statistiques) ; en mode vérifié, aucun « * »."""
+    pytest.importorskip("tkinter")
+    app = _app_with(tmp_path, speed=speed)
+    try:
+        app.start_analysis()
+        assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
+        alerts = [app.alert_tree.item(i, "values")[4] for i in app.alert_tree.get_children()]
+        vehicles = [v for i in app.vehicle_tree.get_children()
+                    for v in app.vehicle_tree.item(i, "values")[4:7] if v != "—"]
+        app.analysis_tree.selection_set(app.analysis_tree.get_children()[0])
+        app.refresh_events()
+        history = [app.event_tree.item(i, "values")[5] for i in app.event_tree.get_children()]
+        shown = alerts + vehicles + history
+        assert shown and "masquée" not in shown
+        assert all(v.endswith("*") for v in shown) is star
+        assert any(v.endswith("*") for v in shown) is star
+        stats_line = app.stats_text.get().splitlines()[-1]
+        assert ("NON VALIDÉES" in stats_line and "*" in stats_line) is star
+        assert ("*" in app.speed_note.get()) is star
+    finally:
+        app.destroy()
+        _collect_tk_garbage()
+
+
+def test_revue_conserve_la_selection_pour_expliquer(app):
+    """Stabilisation : après « Marquer confirmé », l'événement reste sélectionné ;
+    « Expliquer cet événement » fonctionne sans resélection (constaté en
+    session réelle : la liste rechargée perdait la sélection)."""
+    from tkinter import messagebox
+    shown = []
+    original = messagebox.showinfo
+    messagebox.showinfo = lambda *a, **k: shown.append(a)
+    try:
+        app.start_analysis()
+        assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())
+        app.analysis_tree.selection_set(app.analysis_tree.get_children()[0])
+        app.refresh_events()
+        first = app.event_tree.get_children()[0]
+        app.event_tree.selection_set(first)
+        app.set_review("confirmé")
+        assert app.event_tree.selection() == (first,)
+        assert app.event_tree.item(first, "values")[8] == "confirmé"
+        app.set_review("rejeté")                     # 2e revue sans resélection
+        assert app.event_tree.item(first, "values")[8] == "rejeté"
+        app.explain_selected_event()
+        assert shown == []                           # pas de « Sélectionnez d'abord… »
+        assert "Conclusion" in app.explain_tab.text.get("1.0", "end")
+    finally:
+        messagebox.showinfo = original

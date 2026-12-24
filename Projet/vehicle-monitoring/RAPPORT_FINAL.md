@@ -1,5 +1,12 @@
 # Rapport final : intégration et partie du membre 4
 
+> **Document historique : état du commit `37d0bec`.** Rédigé avant ce commit
+> et inclus dans celui-ci (d'où la mention « rien n'a été commité » ci-dessous).
+> Contenu inchangé (seul ce bandeau a été ajouté) : chiffres (97 tests), affichage des km/h et
+> colonnes CSV sont ceux de cette date. État actuel : `README.md`. Corrections
+> ultérieures : `RAPPORT_CORRECTIONS.md` (commit `f03f4a9`, puis sections 7 à 11).
+> Guide de démonstration actuel : `docs/GUIDE_DEMO.md`.
+
 Date : 23/12/2026. Branche Git **locale** `feature/violations-ui`, créée depuis
 `main` (b40befd). **Rien n'a été commité ni poussé** : toutes les modifications
 sont dans l'arbre de travail, en attente de relecture.

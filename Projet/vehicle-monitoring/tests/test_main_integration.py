@@ -38,11 +38,12 @@ def test_chaine_complete_evenements_historique_exports(scene, tmp_path):
     kinds = sorted((e["event_type"], e["track_id"]) for e in events)
     # véhicule 1 : franchit au vert, 7,2 km/h -> aucun événement
     # véhicule 2 : franchit au rouge -> feu rouge ; 18 km/h > 10 -> vitesse
-    assert kinds == [("red_light", 2), ("speeding", 2)]
+    # calibration « unverified » : vitesse INDICATIVE, jamais « speeding » (I2)
+    assert kinds == [("red_light", 2), ("speeding_indicative", 2)]
     red = next(e for e in events if e["event_type"] == "red_light")
     assert red["light_state"] == "red" and red["vehicle_class"] == "truck"
     assert red["frame_index"] == 49 and red["video_time_s"] == pytest.approx(4.9)
-    speeding = next(e for e in events if e["event_type"] == "speeding")
+    speeding = next(e for e in events if e["event_type"] == "speeding_indicative")
     assert speeding["speed_kmh"] == pytest.approx(18, abs=0.5)
     for e in events:                                           # captures enregistrées
         assert e["snapshot_path"] and e["review_status"] == "à vérifier"

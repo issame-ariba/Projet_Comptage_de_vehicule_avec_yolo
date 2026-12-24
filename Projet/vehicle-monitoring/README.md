@@ -4,7 +4,14 @@ Prototype universitaire d'analyse de vidéos routières avec YOLO : détection e
 classification des véhicules, suivi (ByteTrack), comptage par catégorie et par
 sens, estimation de vitesse, état du feu, passages potentiels au feu rouge,
 excès de vitesse potentiels, congestion, historique SQLite, statistiques,
-export CSV et interface graphique Tkinter.
+export CSV et interface graphique Tkinter. S'y ajoutent un **assistant
+documentaire local (RAG)** et un **module d'explicabilité** des détections et
+des alertes (sections 1 bis et 1 ter).
+
+L'interface (Tkinter, thème sombre) est organisée en pages accessibles par
+une barre latérale : **Tableau de bord**, **Supervision vidéo**,
+**Infractions et événements**, **Historique**, **Assistant RAG**,
+**Explicabilité**, **Paramètres** (section 4 bis).
 
 > **Avertissement.** Toutes les infractions signalées sont des **alertes
 > potentielles à vérifier par un humain** (statut « à vérifier »). Le logiciel
@@ -12,18 +19,35 @@ export CSV et interface graphique Tkinter.
 
 ![Tableau de bord](docs/captures/gui_dashboard.png)
 
+## Documents du projet
+
+Ce README décrit l'**état actuel** du code. Les autres documents sont des
+rapports **datés** : ils décrivent l'état d'un commit précis et ne sont pas
+réécrits après coup.
+
+| Document | Commit décrit | Contenu |
+|---|---|---|
+| `README.md` | état actuel (corrections postérieures à `f03f4a9` incluses) | utilisation, configuration, règles, tests, **limites actuelles** |
+| `RAPPORT_FINAL.md` | `37d0bec` (historique) | réalisation de la partie du membre 4 et intégration ; 97 tests à cette date |
+| `AUDIT_FINAL.md` | audit de `37d0bec` (historique) | audit indépendant ; plusieurs points ont été corrigés depuis (voir son bandeau) |
+| `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 13 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale |
+| `docs/GUIDE_DEMO.md` | état actuel | **guide de démonstration** : déroulé, résultats attendus, ce qui est validé et ce qui reste expérimental |
+| `docs/RAG.md` | état actuel | assistant documentaire : sources, chaîne, configuration, commandes, limites |
+| `docs/EXPLICABILITE.md` | état actuel | explications des détections et alertes, carte d'occlusion, méthodes écartées |
+
 ---
 
 ## 1. Fonctionnalités
 
-| ID cahier | Fonctionnalité | Module | État (voir `RAPPORT_FINAL.md`) |
+| ID cahier | Fonctionnalité | Module | État actuel (limites : section 11) |
 |---|---|---|---|
 | F01 | Sélection et aperçu d'une vidéo | `src/interface.py` | validé |
 | F02 | Détection YOLO (4 classes du modèle) | `src/detection.py` | validé (mAP mesurée) |
 | F03 | Suivi avec identifiants (ByteTrack) | `src/detection.py`, `src/tracking_count.py` | validé, limites décrites |
 | F04 | Comptage sans doublon par catégorie et par sens | `src/tracking_count.py` | validé (vidéo de démo) |
-| F05 | Vitesse par calibration (homographie) | `src/speed.py` | calcul validé sur données synthétiques ; **km/h non validés** (précision réelle non mesurée, masqués à l'écran si calibration non vérifiée) |
-| F06 | Excès de vitesse (limite + marge + confirmation) | `src/speed_estimation.py`, `src/violations.py` | logique validée |
+| F05 | Vitesse par calibration (homographie) | `src/speed.py` | calcul validé sur données synthétiques ; **km/h non validés** (précision réelle non mesurée) : affichés « ~N km/h est. » si la préférence « vitesses estimées » est active (défaut), sinon masqués |
+| F06 | Excès de vitesse (vitesse stabilisée par médiane glissante + limite + marge + confirmation) | `src/speed_estimation.py`, `src/violations.py` | logique validée (données synthétiques) ; exécuté sur la vidéo de démo avec une calibration **approximative** (km/h non validés) |
+| F06 bis | Circulation potentielle à contresens (sens autorisé configuré par voie) | `src/violations.py` (`WrongWayDetector`) | logique validée sur données synthétiques et sur un extrait **inversé dans le temps** de la vidéo de démo ; **jamais validée sur une vraie scène de contresens** |
 | F07 | État du feu : HSV, cycle simulé ou manuel | `src/traffic_light.py` | HSV **expérimental**, testé sur données synthétiques seulement |
 | F08 | Passage potentiel au feu rouge (ligne d'arrêt) | `src/violations.py` | logique validée (feu simulé sur la démo) |
 | F09 | Historique SQLite + captures | `src/database.py` | validé |
@@ -31,9 +55,66 @@ export CSV et interface graphique Tkinter.
 | F11 | Graphiques par catégorie et par période | `src/statistics.py`, `src/interface.py` | validé |
 | F12 | Congestion prolongée (zone optionnelle) | `src/congestion.py` | logique testée ; **non évaluée sur une vidéo dense** |
 | F13 | Export CSV | `src/statistics.py` | validé |
+| — | Rapport PDF d'une analyse (résumé, graphiques, événements) | `src/statistics.py` (`export_report_pdf`) | validé (test + génération réelle) |
+| — | Contrôle des doublons possibles (`quality.json`) | `src/main.py` (`DuplicateMonitor`) | informatif : signale, ne corrige pas les comptages |
+| — | Relecture d'une analyse, séquence d'un événement, pause, plein écran | `src/ui_player.py`, `src/interface.py` | validé (interface réelle) |
+| — | Paramètres : limites, calibration à la souris, scènes locales | `src/ui_settings.py`, `src/app_settings.py` | validé (interface réelle) |
 
-Non réalisés (optionnels du cahier) : OCR de plaques, sens interdit, flux caméra
-temps réel, rapport PDF.
+Non réalisés (optionnels du cahier) : OCR de plaques, flux caméra temps réel.
+
+## 1 bis. Assistant documentaire (RAG)
+
+Page « Assistant RAG » ou `python -m src.rag ask "…"`. Détails : `docs/RAG.md`.
+
+- **Fonctionnement local**, sans clé API. Les sources sont déclarées dans
+  `docs/rag/sources.json`, en trois catégories :
+  - **technique** : README et documentation du projet, indexés ;
+  - **réglementaire** : dossier **vide**, aucun texte officiel n'a été fourni ;
+  - **pédagogique** : dossier vide.
+- **Chaîne** : extraction PDF (`pypdf`, page par page), Markdown par section,
+  découpage avec métadonnées (fichier, page, section), embeddings, base
+  vectorielle locale (`results/rag_index/`), recherche cosinus, citations.
+- **Embeddings** :
+  - par défaut, **TF-IDF lexical** calculé en numpy (aucun modèle) ;
+  - en option, `bge-m3` via un Ollama local.
+- **Réponse** :
+  - par défaut, **recherche documentaire** : passages cités, aucune réponse
+    rédigée ;
+  - en option, LLM local via Ollama (`qwen2.5:1.5b`), dont les citations sont
+    contrôlées : une réponse sans citation valide n'est pas affichée.
+- **Garde-fous** :
+  - sans passage pertinent : « pas d'information suffisante », sans source ;
+  - avertissement si aucun document réglementaire ne couvre une question
+    juridique ;
+  - rappel qu'une alerte n'est pas une infraction constatée.
+- **Questions sur un événement** (« Pourquoi le véhicule ID 7 a-t-il reçu une
+  alerte ? ») :
+  - les **faits** viennent de SQLite et de `tracks.csv` ;
+  - les documents expliquent seulement la règle.
+
+## 1 ter. Explicabilité
+
+Page « Explicabilité », bouton « Expliquer » de la page Infractions et événements.
+Détails : `docs/EXPLICABILITE.md`.
+
+- **Pour chaque événement :**
+  - les informations **observées** (YOLO, suivi, feu HSV), **calculées**
+    (point au sol, sens, position par rapport à la ligne, vitesse) ;
+  - les **paramètres** (limite, marge, fenêtre de lissage, ligne d'arrêt,
+    voies et sens autorisés) et les **hypothèses** (calibration non validée,
+    feu simulé, sens autorisé saisi par l'opérateur) ;
+  - pour un **contresens** : sens observé et autorisé, déplacement du point au
+    sol, angle, observations consécutives, contrôle à partir de `tracks.csv` ;
+  - la règle déclenchée, la conclusion (« alerte indicative / potentielle, pas
+    une infraction ») et les limites.
+- **Pour un véhicule suivi :** classe, confiance, boîte, ID, déplacement,
+  comptage.
+- **Visualisation :** image brute de la vidéo avec boîtes, IDs, confiance,
+  trajectoire du point au sol, ligne d'arrêt et ligne de comptage.
+- **Carte d'occlusion (expérimental) :** baisse de confiance de la détection
+  quand on masque chaque zone de la boîte. EigenCAM a été étudié puis écarté
+  (cartes non spécifiques à la détection).
+- Une donnée absente est affichée « non enregistré », jamais inventée.
 
 ## 2. Architecture
 
@@ -42,6 +123,10 @@ vehicle-monitoring/
 ├── config.py                  chargement + validation de la configuration
 ├── config.json                configuration de l'équipe (ligne, calibration)
 ├── config.demo.json           configuration de la vidéo de démonstration
+├── config.demo_contresens.json  démo du contresens (voies de test, séquence contrôlée)
+├── configs/                   configurations par scène réelle + scenes.json (vidéo ↔ configuration) ;
+│                              configs/local/ : scènes créées dans Paramètres (ignoré par Git)
+├── requirements.txt           dépendances directes ; requirements-lock.txt : environnement testé complet
 ├── main.py                    CLI historique du pipeline (membre 3), inchangée
 ├── src/
 │   ├── detection.py           M1  YOLO + ByteTrack (VehicleDetector)
@@ -52,16 +137,28 @@ vehicle-monitoring/
 │   ├── video_loader.py        M3  lecture vidéo
 │   ├── pipeline.py            M3  pipeline historique vidéo -> CSV + MP4
 │   ├── traffic_light.py       M4  état du feu (HSV / simulé / manuel) + stabilisation
-│   ├── violations.py          M4  ligne d'arrêt, feu rouge, enregistrement vitesse
+│   ├── violations.py          M4  ligne d'arrêt, feu rouge, vitesse (lissage, enregistrement), contresens
 │   ├── database.py            M4  historique SQLite
 │   ├── statistics.py          M4  agrégations, statistiques, export CSV
-│   ├── interface.py           M4  interface Tkinter
+│   ├── interface.py           M4  interface Tkinter (pages, contrôleur d'analyse)
+│   ├── interface_xai.py       M4  pages « Assistant RAG » et « Explicabilité »
+│   ├── ui_theme.py            M4  thème sombre (couleurs, styles ttk, graphiques)
+│   ├── ui_player.py           M4  lecteur vidéo (relecture, séquence d'un événement)
+│   ├── ui_settings.py         M4  page Paramètres + calibration à la souris
+│   ├── app_settings.py        M4  préférences de l'interface (results/app_settings.json)
+│   ├── rag.py                 M4  assistant documentaire local (RAG) + CLI
+│   ├── explainability.py      M4  explications des détections et des alertes
+│   ├── assistant.py           M4  questions sur un événement (faits + règles)
+│   ├── scenes.py              M4  catalogue des scènes (configs/scenes.json) pour l'interface
 │   └── main.py                M4  intégration finale (AnalysisSession) + CLI
-├── tests/                     134 tests pytest (voir section 9)
-├── tools/                     pick_points.py, tester_lignes.py, evaluate_model.py
+├── tests/                     393 tests pytest (voir section 9)
+├── tools/                     pick_points.py, tester_lignes.py, evaluate_model.py, inverser_video.py
 ├── models/best.pt             modèle YOLO11n du projet
 ├── dataset/                   dataset Roboflow (YOLO)
 ├── docs/captures/             captures d'écran ; docs/exemples_csv/ : exports réels
+├── docs/GUIDE_DEMO.md         guide de démonstration
+├── docs/VIDEOS_TEST.md        vidéos de test : sources, licences, configurations, limites
+├── docs/rag/                  sources du RAG (sources.json, technique/, reglementaire/, pedagogique/)
 ├── data/  results/            données locales / résultats générés (ignorés par Git)
 └── videos/input/              vidéos à analyser (ignorées par Git)
 ```
@@ -71,9 +168,11 @@ Flux d'une image dans `src/main.py` (`AnalysisSession.run`) :
 ```
 read_frames ─► VehicleDetector.track_frame (YOLO + ByteTrack)
             ─► VehicleTrackerCounter.update (IDs, sens, comptage)
-            ─► SpeedEstimator.update (km/h ou None) ─► SpeedLimitChecker (alerte)
+            ─► SpeedEstimator.update (km/h brut ou None) ─► SpeedSmoother (médiane glissante)
+               ─► SpeedLimitChecker (alerte, sur la vitesse stabilisée)
             ─► feu.update (LightReading stabilisé)
-            ─► RedLightViolationDetector / SpeedViolationRecorder / CongestionMonitor
+            ─► RedLightViolationDetector / SpeedViolationRecorder / WrongWayDetector
+               / CongestionMonitor
             ─► SQLite (événements + captures) ─► vidéo annotée + tracks.csv
             ─► on_frame(image, état) ─► interface (thread principal via file)
 ```
@@ -105,8 +204,10 @@ py -3.12 -m venv .venv
 # 1) PyTorch avec CUDA 12.8 (GPU NVIDIA) — à installer AVANT le reste
 pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128
 #    sans GPU NVIDIA : pip install torch==2.8.0 torchvision==0.23.0
-# 2) Dépendances du projet
+# 2) Dépendances du projet (versions testées)
 pip install -r requirements.txt
+#    réinstallation à l'identique de l'environnement testé (dépendances indirectes comprises) :
+#    pip install -r requirements-lock.txt
 # 3) Vérification
 python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 python -c "from ultralytics import YOLO; print(YOLO('models/best.pt').names)"
@@ -131,6 +232,15 @@ curl.exe -L -o videos\input\car-detection.mp4 https://github.com/intel-iot-devki
 zénithale d'un parking : 768×432 px, 12,5 img/s, 30 s. **Aucun feu de
 circulation n'y est visible.**
 
+### Vidéos de test supplémentaires (scènes réelles)
+
+Cinq vidéos Wikimedia Commons (CC0, CC BY 3.0, CC BY-SA 3.0) complètent la démo :
+autoroute A40 (vitesses), feux de Gau-Bischofsheim et de Shanghai, rue de
+Munich, trafic dense de Cuttack. Sources, auteurs, licences, attributions,
+caractéristiques, limites et commandes de téléchargement :
+**`docs/VIDEOS_TEST.md`**. Chaque vidéo a sa configuration dans `configs/` ;
+l'association est déclarée dans `configs/scenes.json`.
+
 ## 4. Lancement
 
 Toujours depuis la racine du projet, environnement activé. **Utiliser
@@ -139,20 +249,103 @@ Toujours depuis la racine du projet, environnement activé. **Utiliser
 
 | Commande | Effet |
 |---|---|
-| `python -m src.main` | Interface graphique |
+| `python -m src.main` | Interface graphique (page Supervision vidéo, liste « Scène » : vidéo + configuration adaptée) |
+| `python -m src.main --video videos\input\autoroute_a40_dortmund.webm --config configs\autoroute_a40.json` | Interface, scène A40 (vitesse par véhicule, alerte indicative) |
 | `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json` | Interface avec la vidéo pré-sélectionnée |
 | `python -m src.main --video V --headless --config config.demo.json` | Analyse sans interface (alertes affichées dans la console) |
 | `python -m src.main --video V --headless --show` | Analyse avec fenêtre OpenCV (`q` pour quitter) |
 | `python main.py --video V --config config.json` | Pipeline historique du membre 3 (inchangé) |
-| `python -m pytest -v` | Tous les tests |
+| `python -m pytest -q -W error` | Tous les tests (avertissements traités comme des erreurs) |
 | `python tools\evaluate_model.py --split test` | Évaluation mAP de `best.pt` (copie du split dans `results/eval`) |
 | `python tools\pick_points.py V` | Cliquer pour relever des coordonnées (ligne, ROI, calibration) |
+| `python tools\inverser_video.py V V_inverse` | Séquence contrôlée pour la démo du contresens (vidéo lue à l'envers) |
 | `python -m src.traffic_light --video V --roi x1 y1 x2 y2 --csv feu.csv` | Diagnostic HSV du feu image par image |
+| `python -m src.rag build` | Construire / mettre à jour l'index documentaire (`results/rag_index/`) |
+| `python -m src.rag sources` | Documents indexés, catégorie et statut |
+| `python -m src.rag ask "Comment fonctionne la règle du feu rouge ?"` | Question à l'assistant documentaire |
+
+**Choisir une scène dans l'interface.** La liste « Scène » de la page Supervision vidéo
+propose chaque vidéo de `videos/input/` avec SA configuration
+(`configs/scenes.json`) ; la vidéo et la configuration retenues sont affichées
+avant le lancement. Une scène dont la vidéo manque est marquée « [vidéo
+absente] » et ne peut pas être lancée (message explicite). Les boutons
+« Parcourir… » restent disponibles (vidéos `.mp4`, `.webm`, `.avi`, `.mov`,
+`.mkv`) : une vidéo du catalogue choisie à la main reçoit sa configuration, avec
+un message ; si la configuration ne correspond pas à la vidéo (par exemple
+celle du parking sur l'autoroute), un avertissement s'affiche et le lancement
+demande une confirmation.
+
+**Vitesse affichée par véhicule** (vidéo annotée et aperçu), quand une
+calibration existe. L'étiquette est placée **au-dessus** de la boîte (sous la
+boîte, elle disparaissait en bas de l'image) et sa taille suit la résolution :
+- ligne 1 : `#ID catégorie` ;
+- ligne 2 : la vitesse ou son état, sans jamais inventer de valeur :
+  - `87 km/h` : calibration déclarée vérifiée (`speed.calibration_status`) ;
+  - `~87 km/h est.` : **estimation**, calibration non vérifiée ;
+  - `... > seuil` : au-dessus de limite + marge (indicatif si non vérifiée) ;
+  - « calcul en cours... » : dans la zone de mesure, moins de 3 estimations
+    stabilisées (au moins 0,5 s de suivi) ;
+  - « hors zone de mesure » : point au sol hors du quadrilatère de calibration ;
+  - « mesure instable » : valeur non plausible (> 250 km/h) ;
+  - « vitesse masquee » : estimations désactivées (voir ci-dessous).
+- La valeur affichée est **tenue 0,5 s** avant d'être rafraîchie (lisibilité) ;
+  les valeurs enregistrées ne sont pas modifiées.
+- La **zone de mesure** (quadrilatère de calibration) est tracée en pointillés
+  jaunes « zone de mesure de vitesse ».
+
+Affichage des estimations : la préférence **« Afficher les vitesses estimées »**
+(page Paramètres, active par défaut, enregistrée dans
+`results/app_settings.json`) affiche les km/h d'une calibration non vérifiée
+avec la mention « est. » ou « * ». Désactivée, c'est `speed.show_unverified_kmh`
+de la configuration qui décide (par défaut : masqués). En mode console
+(`--headless`), seule la configuration compte. Le bandeau affiche la limite et
+la marge ; `Limite DEMO` quand `speed.demo_limit` vaut `true` (limite choisie
+pour la démonstration, pas la signalisation réelle). Une alerte indicative
+s'affiche dans un bandeau orange « Dépassement potentiel INDICATIF », jamais
+comme un excès confirmé.
+
+**Calibrer une nouvelle vidéo.** Page **Paramètres** : choisir la vidéo
+(page Supervision), cliquer **Calibrer** puis les 4 coins d'un rectangle au sol
+de dimensions connues (haut-gauche, haut-droit, bas-droit, bas-gauche) et la
+ligne de comptage ; saisir largeur et longueur en mètres, la limite et la
+marge ; **Valider** (contrôle par `config.py`) ; **Enregistrer comme scène**
+écrit `configs/local/local_<nom>.json` et l'ajoute à la liste « Scène ». Les
+configurations partagées de `configs/` ne sont jamais écrasées. Laisser le
+statut à `unverified` tant que la vitesse n'a pas été contrôlée (section 10).
 
 Sorties d'une analyse `n` : `results/analysis_000n/annotated.mp4`,
-`results/analysis_000n/tracks.csv`, `results/analysis_000n/captures/*.jpg`.
+`results/analysis_000n/tracks.csv`, `results/analysis_000n/captures/*.jpg`,
+`results/analysis_000n/quality.json` (doublons possibles : paires d'IDs dont
+les boîtes se recouvrent (IoU ≥ 0,6) pendant au moins 3 images, et si les deux
+ont été comptés ; **information seulement**, les comptages ne sont pas modifiés).
 L'historique, conservé après fermeture, se trouve dans `results/traffic_history.db`.
 Le journal d'erreurs de l'interface est `results/logs/app.log`.
+
+## 4 bis. Pages de l'interface
+
+| Page | Contenu |
+|---|---|
+| Tableau de bord | indicateurs de l'analyse choisie (véhicules comptés, suivis, vitesse moyenne et max, alertes, doublons possibles), graphiques (catégories, sens, alertes par type, trafic par période), analyses récentes (double-clic : ouvrir), export CSV, rapport PDF |
+| Supervision vidéo | choix de la scène ou d'une vidéo + configuration ; **Lancer**, **Pause / Reprendre**, **Arrêter**, **Plein écran** (F11, Échap pour sortir) ; calques affichables (boîtes, étiquettes, vitesses, lignes, zones, trajectoires) ; progression et images/s ; compteurs, feu, alertes en direct, véhicules et vitesses, catégories |
+| Infractions et événements | filtres analyse / type / catégorie / statut / **nature** ; capture ; **Voir la séquence** (relecture à partir de t − 2 s) ; **Expliquer** ; revue Confirmée / Rejetée / À vérifier ; export CSV des lignes filtrées |
+| Historique | recherche, filtre par statut, détails d'une analyse (comptages, alertes, doublons suspects, sorties), CSV véhicules, rapport PDF, ouvrir le dossier, **Revoir la vidéo** (lecture / pause / position) |
+| Assistant RAG | questions documentaires avec sources (section 1 bis) |
+| Explicabilité | explication d'un événement ou d'un véhicule suivi (section 1 ter) |
+| Paramètres | préférence d'affichage des vitesses estimées ; limite, marge, confirmation, lissage, ligne, calibration (saisie ou à la souris), statut, validation, scène locale |
+
+**Nature d'un événement** (colonne affichée, non enregistrée) : « Séquence
+contrôlée » (vidéo fabriquée pour la démo, par ex. A40 inversée), « Simulation »
+(feu simulé ou manuel), « Estimation » (vitesse avec calibration non vérifiée),
+« Mesure calibrée » (vitesse avec calibration vérifiée), « Détection » (autres
+cas). Elle rappelle ce qui est réellement observé ; toutes les alertes restent
+à vérifier.
+
+Captures de l'interface réelle (`docs/captures/`) : `gui_dashboard.png`,
+`gui_supervision_vitesses.png` (A40), `gui_parking_vitesses.png`, `gui_contresens.png`,
+`gui_evenements.png`, `gui_relecture.png`, `gui_history.png`, `gui_parametres.png`,
+`gui_calibration.png`, `gui_rag.png`, `gui_explicabilite.png`.
+
+![Supervision vidéo, autoroute A40](docs/captures/gui_supervision_vitesses.png)
 
 ## 5. Configuration (`config.json`)
 
@@ -165,8 +358,10 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
 | `line_y` | ligne de comptage horizontale (px) | 300 |
 | `calibration` | `image_points` (4 coins au sol : haut-gauche, haut-droit, bas-droit, bas-gauche), `width_m`, `length_m` | `null` (pas de vitesse) |
 | `speed.calibration_status` | `verified` seulement si la calibration a été mesurée ou contrôlée | `unverified` |
-| `speed.show_unverified_kmh` | `false` : km/h **masqués** à l'écran tant que la calibration n'est pas `verified` (mention « calibration non validée ») ; `true` : estimations affichées avec un astérisque | `false` |
+| `speed.show_unverified_kmh` | `false` : km/h **masqués** tant que la calibration n'est pas `verified` (mention « calibration non validée ») ; `true` : estimations affichées et marquées (« ~N km/h est. » sur la vidéo, « * » dans les tableaux, captures, console, historique, statistiques). Dans l'interface, la préférence « Afficher les vitesses estimées » (active par défaut) force `true` pour la session | `false` |
+| `speed.unverified_alerts` | alertes de vitesse quand la calibration n'est **pas** `verified` : `"indicative"` = événements distincts **« Vitesse indicative »** (`speeding_indicative`), jamais enregistrés comme excès de vitesse ; `"off"` = aucune alerte de vitesse (les estimations restent dans `tracks.csv`, la table `vehicles` et les exports). Sans effet si la calibration est `verified` (événements `speeding` normaux) | `"indicative"` |
 | `speed.limit_kmh`, `margin_kmh`, `min_consecutive` | limite, marge, nombre de mesures consécutives au-dessus | 50, 5, 5 |
+| `speed.smoothing_window` | stabilisation temporelle : médiane glissante des N dernières estimations brutes d'un véhicule, utilisée pour la comparaison à la limite et l'affichage (entier ≥ 1 ; 1 = pas de lissage). Les valeurs brutes restent dans `tracks.csv` (`speed_kmh`), la valeur stabilisée est dans `speed_smoothed_kmh` | 5 |
 | `traffic_light.mode` | `off`, `hsv`, `schedule` (cycle simulé), `manual` (boutons de l'interface) | `off` |
 | `traffic_light.roi` | `[x1, y1, x2, y2]` du feu (mode `hsv`) | — |
 | `traffic_light.s_min`, `v_min`, `min_ratio`, `min_margin` | seuils HSV : saturation, luminosité, part de pixels, dominance | 90, 120, 0.03, 1.5 |
@@ -175,10 +370,12 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
 | `stop_line.points` | 2 points de la ligne d'arrêt (peut être oblique) | `null` (règle désactivée) |
 | `stop_line.crossing_direction` ou `after_point` | côté « franchi » (`down`/`up`/`left`/`right` ou un point au-delà) | `down` |
 | `violations.confirm_frames`, `min_red_duration_s` | confirmation après franchissement ; rouge depuis au moins N s | 3, 0.5 |
-| `violations.allowed_directions` | sens soumis à la règle du feu rouge : `null` (tous) ou liste parmi `"down"`, `"up"` (sens fournis par le suivi du membre 2, déplacement vertical) | `null` |
+| `violations.allowed_directions` | sens soumis à la règle du feu rouge : `null` (tous) ou liste parmi `"down"`, `"up"`. Le sens est celui du **point au sol au franchissement** (repli sur le sens du suivi si le déplacement est surtout horizontal). Une ligne d'arrêt plutôt horizontale dont `crossing_direction` (`up`/`down`) est exclue de cette liste est **refusée** (aucune alerte ne serait possible) | `null` |
 | `congestion.low_threshold`, `high_threshold`, `slow_speed_kmh`, `min_duration_s` | seuils de densité, vitesse lente, durée minimale | 5, 12, 10 km/h, 5 s |
-| `congestion.zone` | zone de surveillance : polygone d'au moins 3 points `[x, y]` **en pixels de l'image** (pas en proportions), même repère que `line_y` ; un véhicule y est compté si son point au sol (milieu du bas de la boîte) est dedans ou sur le bord ; `null` = toute l'image | `null` |
+| `congestion.zone` | zone de surveillance : polygone **simple** (côtés qui ne se croisent pas ; concave accepté) d'au moins 3 points `[x, y]` numériques (pas de `true`/`false`) **en pixels de l'image** (pas en proportions), même repère que `line_y` ; un véhicule y est compté si son point au sol (milieu du bas de la boîte) est dedans ou sur le bord ; `null` = toute l'image | `null` |
+| `wrong_way` | règle du contresens : `null` (désactivée) ou `{"lanes": [...], ...}`. Chaque voie : `name`, `zone` (polygone en pixels comme `congestion.zone`, `null` = toute l'image), `allowed_direction` (`"down"`, `"up"`, `"left"`, `"right"` ou vecteur `[dx, dy]` en pixels, y vers le bas). Paramètres : `min_displacement_px` (déplacement minimal du point au sol entre les deux positions comparées), `window` (écart, en observations du même ID, entre ces positions), `min_observations` (observations à contresens **consécutives** exigées), `max_angle_deg` (écart angulaire maximal avec le sens interdit, dans ]0, 90[), `max_gap_frames` (absence au-delà de laquelle l'historique d'un ID repart de zéro) | `null` ; 20 px, 5, 5, 45°, 5 |
 | `output.*` | dossier, base SQLite, vidéo annotée, captures | `results/` |
+| `rag.*` | assistant documentaire : `manifest`, `index_dir`, `embedding_backend` (`tfidf`/`ollama`), `embedding_model`, `llm_backend` (`none`/`ollama`), `llm_model`, `ollama_url`, `top_k`, `min_score`, `chunk_size`, `chunk_overlap` (détails : `docs/RAG.md`) | `tfidf`, `none` (aucun LLM) |
 
 ## 6. Règles d'infraction (section 7 du cahier)
 
@@ -190,31 +387,121 @@ défaut dans `config.py`, et une erreur de configuration produit un message clai
    moins `min_red_duration_s` ;
 4. le véhicule reste au-delà de la ligne pendant `confirm_frames` images.
 
+Si `allowed_directions` est défini, le sens retenu est celui du **déplacement du
+point au sol** entre la dernière position avant la ligne et la position après :
+`down` si y augmente, `up` s'il diminue, à condition que ce déplacement soit
+surtout vertical (|dy| ≥ |dx|). Sinon (ligne verticale, déplacement latéral), on
+reprend le sens fourni par le suivi (membre 2, centre de la boîte). Si aucun sens
+n'est connu, le véhicule n'est **pas** signalé. Les `details` de l'événement
+indiquent `direction`, `direction_source` (`ground_point` ou `tracker`),
+`direction_ground` et `direction_tracker`. Cela corrige le cas d'une boîte qui
+grandit (véhicule qui s'approche) : son centre monte alors que le véhicule
+descend, et l'ancien filtre sur le centre écartait le vrai franchissement.
+
 Avec un feu inconnu, aucune alerte n'est créée ; le franchissement est compté
 comme « indéterminé ». Il y a une seule alerte par ID, sans doublon (contrainte
 SQLite unique). La capture correspond à l'image du franchissement.
 
 **Excès de vitesse.** Le calcul de vitesse est celui du membre 3
-(`SpeedEstimator`). `SpeedLimitChecker` compare la vitesse à `limit_kmh + margin_kmh`
-et exige `min_consecutive` mesures consécutives au-dessus. Une mesure
-indisponible remet le compteur à zéro. Une seule alerte par véhicule.
+(`SpeedEstimator`), inchangé. Entre lui et `SpeedLimitChecker` (inchangé),
+`SpeedSmoother` (membre 4, `speed.smoothing_window`, 5 par défaut) calcule pour
+chaque véhicule la **médiane glissante** de ses dernières estimations brutes.
+La médiane n'est produite qu'à partir de `window // 2 + 1` estimations (3 pour
+5) : une mesure aberrante isolée reste minoritaire et ne peut ni déclencher ni
+fixer seule une alerte. Une estimation indisponible (véhicule hors de la zone
+calibrée) vide l'historique. Prix à payer : l'alerte arrive 2 mesures plus tard
+qu'en brut (fenêtre 5). `SpeedLimitChecker` compare ensuite la vitesse
+stabilisée à `limit_kmh + margin_kmh` et exige `min_consecutive` mesures
+consécutives au-dessus ; une mesure indisponible remet le compteur à zéro ; une
+seule alerte par véhicule. Les `details` de l'événement contiennent
+`smoothing_window`, `speed_basis` (`mediane_glissante` ou `estimation_brute`),
+`raw_speeds_window_kmh` (estimations brutes de la fenêtre) et `raw_speed_kmh`.
+Aucune vitesse n'est jamais calculée sans calibration (`calibration: null` →
+pas de km/h, pas d'alerte).
 
-**Affichage des vitesses (règle 7.1).** Tant que `speed.calibration_status` ne
-vaut pas `verified`, les km/h sont **masqués** dans la vidéo annotée, les
-captures, l'interface (tableaux, alertes, historique, statistiques) et la sortie
-console, avec la mention « calibration non validée ». Les calculs du membre 3 ne
+**Circulation potentielle à contresens** (`wrong_way`, désactivée par défaut).
+« Vers le haut » ou « vers le bas » ne signifie **pas** contresens : le sens
+autorisé est défini **voie par voie** dans la configuration, selon la scène. Le
+suivi du membre 2 (`tracking_count.py`, non modifié) fournit seulement les ID ;
+son sens instantané (centre de la boîte) n'est pas utilisé par la règle.
+Pour chaque ID, sur le point au sol (milieu du bas de la boîte) :
+1. la voie est celle dont la zone contient le point ; hors voie ou changement
+   de voie, l'historique repart de zéro ;
+2. une observation compare la position actuelle à celle mémorisée `window`
+   observations plus tôt (même ID, même voie) ; un déplacement inférieur à
+   `min_displacement_px` (tremblement de boîte, véhicule arrêté) ne permet
+   aucune conclusion et remet la confirmation à zéro ;
+3. l'observation est « à contresens » si ce déplacement fait un angle d'au plus
+   `max_angle_deg` avec le sens **opposé** au sens autorisé ; un déplacement
+   latéral (changement de file) ou dans le bon sens remet la confirmation à zéro ;
+4. alerte après `min_observations` observations à contresens **consécutives** ;
+   un seul événement par ID ; un ID absent plus de `max_gap_frames` images repart
+   de zéro (pas de déplacement calculé à travers une disparition).
+L'événement `wrong_way` (« Contresens (potentiel) ») enregistre l'ID, la voie, le
+sens observé et le sens autorisé (nom et vecteur), le déplacement, l'angle, le
+nombre d'observations, la première image à contresens, l'heure vidéo et la
+capture. Exemple de syntaxe (zones à relever sur **votre** scène avec
+`tools/pick_points.py`) :
+
+```json
+"wrong_way": {
+  "lanes": [
+    {"name": "voie gauche", "zone": [[0, 0], [300, 0], [300, 432], [0, 432]], "allowed_direction": "down"},
+    {"name": "voie droite", "zone": [[300, 0], [768, 0], [768, 432], [300, 432]], "allowed_direction": "up"}
+  ],
+  "min_displacement_px": 20, "window": 5, "min_observations": 5, "max_angle_deg": 45, "max_gap_frames": 5
+}
+```
+
+**Signalement visuel.** Vidéo annotée : boîte **rouge** épaisse + « CONTRESENS »
+et bandeau rouge « VEHICULE A CONTRESENS (potentiel) » ; boîte **magenta** +
+« EXCES » et bandeau magenta « EXCES DE VITESSE (potentiel) » (calibration
+vérifiée seulement) ; boîte **orange** + « indicatif » pour une vitesse
+indicative, sans bandeau. Les voies et leur sens autorisé (flèches cyan) sont
+dessinés. Tableau de bord : bandeaux rouge (contresens) et magenta (excès) au-
+dessus de la vidéo, colonne « Détail » (vitesse et seuil, ou sens observé et
+autorisé) et lignes colorées dans la liste des alertes. Capture d'un contresens :
+flèche rouge du déplacement observé, flèche cyan du sens autorisé, sens observé
+et autorisé écrits sur l'image.
+
+**Affichage des vitesses (règle 7.1).** Une seule règle, `speed_display_mode`
+dans `src/main.py`, s'applique à la vidéo annotée, aux captures, à la console et
+à l'interface (alertes, véhicules, historique, statistiques) :
+
+| Calibration | `show_unverified_kmh` | Affichage |
+|---|---|---|
+| `verified` | indifférent | km/h normaux |
+| non vérifiée | `false` (défaut) | **masqués** (« masquée », « calibration non validée ») |
+| non vérifiée | `true` | estimations, **chaque valeur suivie de « * »** + mention « estimation non validée » |
+
+ Les calculs du membre 3 ne
 changent pas : les valeurs brutes restent dans `tracks.csv`, la base SQLite et
 les exports CSV, où elles doivent être lues comme des **estimations non
 validées** (la colonne `calibration_status` de chaque export l'indique).
 
-**Alertes d'excès de vitesse sans calibration vérifiée.** Elles restent
-produites : la règle et `SpeedLimitChecker` ne sont pas modifiés, et la décision
-appartient au membre 3. Elles ne sont **pas présentées comme fiables** :
-- l'interface affiche au-dessus des alertes « Excès de vitesse : fondés sur des
-  vitesses estimées NON validées… » ;
-- la capture porte la mention « exces fonde sur une estimation NON validee » ;
-- la console ajoute « excès fondé sur une estimation non validée » ;
-- les exports CSV portent `calibration_status = unverified`.
+**Alertes de vitesse selon la calibration (`speed.unverified_alerts`).**
+`SpeedEstimator` et `SpeedLimitChecker` (membre 3) ne sont pas modifiés ; seule
+la façon d'enregistrer leurs alertes dépend de la calibration :
+
+| Calibration | `unverified_alerts` | Événement enregistré | Libellé |
+|---|---|---|---|
+| `verified` | indifférent | `speeding` | « Excès de vitesse (potentiel) » |
+| non vérifiée | `"indicative"` (défaut) | `speeding_indicative` | « Vitesse indicative (calibration non validée) » |
+| non vérifiée | `"off"` | aucun | — (estimations conservées) |
+| absente, ou pas de limite | indifférent | aucun | — |
+
+Une vitesse non validée n'est donc **jamais** enregistrée comme excès de vitesse.
+La distinction est la même partout :
+- **interface** : type « Vitesse indicative » dans les alertes, l'historique et
+  le filtre ; avertissement « Ce ne sont PAS des excès de vitesse constatés » (ou
+  « Alertes de vitesse désactivées » en mode `off`) ;
+- **vidéo annotée** : boîte **orange** (rouge = alerte) ;
+- **capture** : cadre orange, mention « VITESSE INDICATIVE : calibration non
+  verifiee, PAS une infraction » ;
+- **console** : « vitesse indicative (calibration non validée), pas une infraction » ;
+- **SQLite et CSV** : `event_type = speeding_indicative`, `calibration_status`
+  et `alert_basis = estimation_non_validee` dans `details_json`, colonne
+  `calibration_status` des exports.
 
 **Congestion.** Le niveau doit être `dense` et la vitesse moyenne inférieure à
 `slow_speed_kmh` pendant `min_duration_s`. Sans vitesse disponible, seule la
@@ -232,18 +519,21 @@ Base `results/traffic_history.db`, avec trois tables :
   et vitesses dernière/max/médiane ;
 - `events` : alertes.
 
-L'onglet **Historique** permet de filtrer par analyse, type, catégorie et statut,
-d'afficher la capture, de marquer un événement « confirmé » ou « rejeté », et
-d'exporter.
+La page **Infractions et événements** permet de filtrer par analyse, type,
+catégorie, statut et nature, d'afficher la capture, de revoir la séquence, de
+marquer un événement « confirmé », « rejeté » ou « à vérifier », et d'exporter.
+La page **Historique** liste les analyses (recherche, statut), exporte les
+véhicules en CSV et produit un **rapport PDF** (résumé, graphiques, table des
+événements avec leur nature).
 
 Colonnes documentées (encodage UTF-8 avec BOM, lisible dans Excel) :
 
 | Fichier | Colonnes |
 |---|---|
-| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status, calibration_status` |
+| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status, details_json, calibration_status` (`details_json` : sens observé et autorisé d'un contresens, fenêtre de lissage et estimations brutes d'une alerte de vitesse, etc.) |
 | véhicules | `analysis_id, track_id, vehicle_class, first_time_s, last_time_s, direction, counted, counted_time_s, last_speed_kmh, max_speed_kmh, median_speed_kmh, n_speed_samples, calibration_status` |
-| statistiques | `analysis_id, dimension, key, value` (totaux, par catégorie, par sens, par type, par période, vitesses, et la ligne `vitesse, calibration_status`) |
-| `tracks.csv` (par image) | colonnes du pipeline du membre 3 + `light_state`, `calibration_status` |
+| statistiques | `analysis_id, dimension, key, value` (totaux, par catégorie, par sens, par type, **dimension `alertes`** avec des compteurs séparés : `excès_de_vitesse_calibration_vérifiée`, `vitesses_indicatives_non_validées`, `contresens_potentiels`, `feux_rouges_potentiels`, `congestions`, par période, vitesses, et la ligne `vitesse, calibration_status`) |
+| `tracks.csv` (par image) | colonnes du pipeline du membre 3 (dont `speed_kmh` **brute**) + `light_state`, `calibration_status`, `speed_smoothed_kmh` (médiane glissante, vide tant qu'il n'y a pas assez d'estimations) |
 
 `calibration_status` vaut :
 - `verified` : km/h issus d'une calibration vérifiée ;
@@ -253,27 +543,48 @@ Colonnes documentées (encodage UTF-8 avec BOM, lisible dans Excel) :
 Les valeurs brutes ne sont jamais supprimées. La colonne a été ajoutée en
 dernière position pour ne pas décaler les colonnes existantes.
 
-`event_type` vaut `red_light`, `speeding` ou `congestion`. Des exemples réels,
+**Catégorie et sens d'un véhicule** (table `vehicles`, `vehicules.csv`,
+statistiques) :
+- véhicule **compté** (`counted = 1`) : catégorie et sens **au moment du
+  franchissement de la ligne de comptage**, c'est-à-dire les valeurs mêmes que
+  le tracker du membre 2 ajoute aux compteurs du tableau de bord
+  (`analyses.by_class_json`, `by_direction_json`). Ils sont figés : un
+  tremblement ou un changement de sens après le franchissement ne les modifie
+  pas. Tableau de bord, base, statistiques et CSV donnent donc les mêmes totaux ;
+- véhicule **non compté** : catégorie majoritaire et dernier sens observé, à
+  titre descriptif ; ces véhicules n'entrent dans aucun comptage.
+
+Les analyses enregistrées **avant** cette règle (base existante) gardent
+l'ancienne règle (classe majoritaire, dernier sens), qui pouvait différer du
+tableau de bord.
+
+`event_type` vaut `red_light`, `speeding`, `speeding_indicative` (calibration non vérifiée), `wrong_way` ou `congestion`. Des exemples réels,
 issus de l'analyse de la vidéo de démonstration, sont dans `docs/exemples_csv/`.
 
 ## 8. Procédure de démonstration (environ 10 minutes)
 
-1. `python -m pytest -q` : 134 tests réussis, en 25 à 70 s environ (voir section 9).
+Le déroulé complet (contresens, RAG, explicabilité, ce qui est validé ou
+expérimental) est dans **`docs/GUIDE_DEMO.md`**. Version courte :
+
+1. `python -m pytest -q -W error` : 393 tests réussis, en 2 min environ (voir section 9).
 2. `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json`
-3. **Tableau de bord** : cliquer **Lancer l'analyse**. On voit :
-   - la vidéo annotée, avec IDs et catégories ; les km/h sont **masqués**
-     (« vitesse masquee : calibration non validee ») car la calibration de la
-     démo n'est pas vérifiée ;
+3. **Supervision vidéo** : cliquer **Lancer l'analyse**. On voit :
+   - la vidéo annotée, avec ID, catégorie et vitesse au-dessus de chaque
+     véhicule (« ~N km/h est. » : calibration de la démo non vérifiée ;
+     « calcul en cours... » au début de chaque suivi) ; **Pause** fige l'image,
+     **Plein écran** (F11) agrandit la vidéo ;
    - la ligne de comptage (bleue) et la ligne d'arrêt, colorée selon le feu ;
    - le feu **simulé** (affiché « simulé ») et les compteurs par catégorie et par sens ;
    - les alertes qui apparaissent dans la liste.
 4. Relancer, puis cliquer **Arrêter** au milieu : le statut « arrêtée » est
    enregistré dans l'historique.
-5. **Véhicules & vitesses** : IDs, sens, comptage ; colonnes de vitesse
-   « masquée » avec la calibration de démonstration.
-6. **Historique** : sélectionner l'analyse, puis un événement, pour afficher sa
-   capture ; le marquer confirmé ou rejeté ; exporter en CSV et ouvrir le fichier.
-7. **Statistiques** : période de 10 s, **Afficher** (graphiques), puis export CSV.
+5. Onglet **Véhicules et vitesses** du panneau latéral : IDs, sens, comptage,
+   vitesses marquées « * » (estimations).
+6. **Infractions et événements** : sélectionner un événement pour afficher sa
+   capture et sa nature ; **Voir la séquence** ; le marquer confirmé ou rejeté ;
+   exporter en CSV.
+7. **Tableau de bord** : période de 10 s, **Afficher** (graphiques),
+   export CSV, **Rapport PDF**. **Historique** : **Revoir la vidéo**.
 8. Pour montrer le mode **manuel**, créer une copie de `config.demo.json` avec
    `"traffic_light": {"mode": "manual"}`. Les boutons ROUGE/ORANGE/VERT
    apparaissent pendant l'analyse.
@@ -281,22 +592,41 @@ issus de l'analyse de la vidéo de démonstration, sont dans `docs/exemples_csv/
 Résultat attendu sur la vidéo de démonstration (mesuré, voir le rapport) :
 4 voitures comptées (2 vers le bas, 2 vers le haut), 1 alerte feu rouge avec un
 feu **simulé** (id 17 ; la vidéo ne contient aucun feu) et 2 alertes de vitesse
-(ids 7 et 17). La limite de 10 km/h est un réglage de démonstration et les
+**indicative** (ids 7 et 17), qui ne sont pas des excès de vitesse. La limite de 10 km/h est un réglage de démonstration et les
 vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -v` lance 134 tests (97 au commit `37d0bec` + 37 ajoutés après
-l'audit `AUDIT_FINAL.md`). Résultat attendu :
-- **134 réussis** lorsque toutes les ressources de test sont présentes ;
-- **133 réussis et 1 ignoré** lorsque la vidéo `videos/input/car-detection.mp4`
-  est absente (clone neuf sans téléchargement) : `test_tracking_reel_ids_et_comptage`
-  est alors ignoré. Au commit de référence, c'était 97 réussis, ou 96 réussis
-  et 1 ignoré sans la vidéo.
+`python -m pytest -q -W error` lance **393 tests** (`-W error` : avertissements
+traités comme des erreurs). Résultat attendu :
+- **393 réussis** lorsque toutes les ressources de test sont présentes
+  (mesuré le 24/12/2026 dans le dossier du projet) ;
+- sans la vidéo `videos/input/car-detection.mp4` (clone neuf sans
+  téléchargement), `test_tracking_reel_ids_et_comptage` est ignoré (1 ignoré) ;
+  les nouveaux tests de scènes n'ont besoin d'aucune vidéo (résolutions notées
+  dans le test). Ce cas n'a pas été réexécuté dans une copie propre lors de la
+  section 12.
+
+`test_detection_model.py` (et `test_explainability.py::test_carte_d_occlusion_vrai_modele`,
+ignoré sans modèle ni images) a besoin de `models/best.pt` **et** des images de
+`dataset/test/images` : si le modèle est présent sans ces images,
+`test_detection_sur_images_reelles_du_jeu_de_test` échoue (« assert 0 >= 20 »).
+Il ne s'agit pas d'un défaut du code, mais d'une copie de travail incomplète.
+
+Historique : 97 tests au commit `37d0bec` (96 + 1 ignoré sans la vidéo),
+134 au commit `f03f4a9` (133 + 1 ignoré), 171 après les corrections de
+l'audit de compatibilité (`RAPPORT_CORRECTIONS.md`, section 7), 201 après I2 et
+m2 (section 8), 265 avec le RAG et l'explicabilité (section 9), 320 avec la
+stabilisation des vitesses et le contresens (section 10), 321 après la
+stabilisation finale (section 11), 367 avec la vitesse par véhicule, les scènes
+réelles et la sélection de scène (section 12, `tests/test_speed_overlay_and_scenes.py`),
+393 avec l'affichage final des vitesses, le contrôle des doublons et les pages de
+l'interface (section 13, `tests/test_speed_display_final.py`, `tests/test_interface_final.py`).
 
 Les données synthétiques sont signalées dans chaque fichier ;
 `tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de
-`test_detection_model.py` utilisent le vrai modèle et de vraies données.
+`test_detection_model.py` et `test_carte_d_occlusion_vrai_modele` utilisent le
+vrai modèle et de vraies données.
 
 | Fichier | Contenu |
 |---|---|
@@ -309,10 +639,20 @@ Les données synthétiques sont signalées dans chaque fichier ;
 | `test_violations.py` | séquences rouge/vert × franchissement/non-franchissement, transition, tremblement, doublons, sens |
 | `test_database.py`, `test_statistics.py` | champs enregistrés, persistance, filtres, statistiques, colonnes CSV |
 | `test_main_integration.py` | chaîne complète, arrêt, erreurs expliquées, compatibilité avec `pipeline.py` |
-| `test_interface.py` | contrôleur ; fenêtre Tk réelle : lancer, arrêter, historique, statistiques, sélection après une 2ᵉ analyse, km/h masqués, boutons d'export CSV |
+| `test_interface.py` | contrôleur ; fenêtre Tk réelle : lancer, arrêter, historique, statistiques, sélection après une 2ᵉ analyse, km/h masqués / marqués « * » / vérifiés, boutons d'export CSV, sélection conservée après une revue |
+| `test_counting_consistency.py` | scénario P2 de l'audit : catégorie et sens au franchissement identiques entre tracker, base, CSV et statistiques |
 | `test_config.py` | valeurs par défaut, erreurs de configuration, nouvelles clés (`allowed_directions`, `zone`, `show_unverified_kmh`) |
-| `test_congestion_zone.py` | zone de congestion : polygone convexe/concave, bord, zone invalide, intégration avec et sans zone |
-| `test_speed_display_and_directions.py` | masquage des km/h selon la calibration, mention sur les captures, `calibration_status` dans `tracks.csv`, `allowed_directions` depuis la configuration |
+| `test_congestion_zone.py` | zone de congestion : polygone convexe/concave, bord, zones invalides (auto-intersection, booléens, doublons), intégration avec et sans zone |
+| `test_speed_display_and_directions.py` | 3 modes d'affichage des km/h (vidéo, captures, console, état), `calibration_status` dans `tracks.csv`, `allowed_directions` depuis la configuration |
+| `test_rag.py` | RAG : extraction PDF (pages, sections, accents ; PDF fabriqués), PDF illisible, Markdown, découpage, manifeste et documents manquants, embeddings, base vectorielle (sauvegarde, filtre, index absent/corrompu), citations fichier/page/section, questions sans réponse, avertissement réglementaire, LLM simulé (citations valides, invalides, réponse vide, panne), configuration, manifeste livré |
+| `test_explainability.py` | explications de détections, suivis, vitesse indicative / vérifiée, feu rouge (position avant/après la ligne, feu simulé), congestion, données absentes non inventées, image explicative, carte d'occlusion (modèle simulé + **vrai `best.pt`**) |
+| `test_assistant.py` | questions sur un véhicule ou un événement : faits issus de SQLite, règles issues des documents, véhicule sans alerte ou inconnu, le LLM ne produit jamais les faits |
+| `test_interface_xai.py` | onglets « Assistant RAG » et « Explicabilité » dans la vraie fenêtre Tk : index, question, explication depuis l'Historique, suivi, carte d'occlusion |
+| `test_wrong_way_and_speeding.py` | vitesse : pic aberrant isolé sans alerte (avec le vrai `SpeedLimitChecker`), dépassement durable détecté avec 2 mesures de retard, remise à zéro, fenêtre 1 = brut, traçabilité ; contresens : sens normal, sens inverse, « up » non contresens en soi, sens du suivi ignoré, bruit (véhicule arrêté, en mouvement), véhicule lent, changement de file, marche arrière brève, ID qui change, disparition/réapparition, plusieurs véhicules et voies, changement de voie, configuration ; intégration (SQLite, capture, CSV `details_json`, statistiques séparées, `tracks.csv` brut + lissé, calibration vérifiée / indicative / `off`) ; vidéo annotée et captures ; explications ; assistant ; interface Tk (bandeaux, détails, filtre, statistiques) |
+| `test_speed_overlay_and_scenes.py` | vitesse par véhicule sur la vidéo, catalogue de scènes, sélection de scène dans l'interface |
+| `test_speed_display_final.py` | états de la vitesse affichée (calcul en cours, hors zone, instable, tenue 0,5 s), étiquette au-dessus de la boîte même en bas d'image, taille du texte, zone de mesure tracée, calques, `DuplicateMonitor` |
+| `test_interface_final.py` | nature des événements, `quality.json`, préférences, scènes locales, formulaire de paramètres, pause du contrôleur, rapport PDF, lecteur vidéo ; fenêtre Tk réelle : navigation, vitesses estimées, pause/reprise, relecture et séquence d'un événement, filtres, calques, enregistrement d'une scène, indicateurs |
+| `test_speed_alerts_and_direction.py` | I2 : politique `unverified_alerts` (vérifiée / indicative / off) dans SQLite, CSV, `tracks.csv`, console, capture, interface ; m2 : sens au point au sol (boîte qui grandit, tremblement, boîte presque immobile, ligne verticale et repli), intégration, configuration contradictoire |
 
 ## 10. Valider sur une vidéo réelle (à faire avec une vidéo adaptée)
 
@@ -338,10 +678,57 @@ Ne déclarer le HSV fiable qu'après cette mesure.
    et comparer.
 3. Ne passer `calibration_status` à `verified` qu'après ce contrôle.
 
+**Contresens.** Il faut une vidéo où des véhicules circulent réellement à
+contresens (ou une scène reconstituée et filmée).
+1. Relever les zones de voie avec `tools/pick_points.py` et fixer le sens
+   autorisé de chaque voie selon la signalisation réelle.
+2. Vérifier d'abord l'absence de fausses alertes sur une vidéo sans contresens
+   (manœuvres, changements de file, véhicules arrêtés).
+3. Relever à la main chaque véhicule à contresens et comparer aux alertes
+   `wrong_way` : vrais positifs, faux positifs, oublis ; ajuster
+   `min_displacement_px` (dépend de la résolution et de la distance) et
+   `min_observations`.
+
 **Comptage.** Compter à la main les franchissements de la ligne et rapporter
 l'écart en %.
 
 ## 11. Limites connues
+
+**Ce qui n'est PAS validé sur des données réelles** (logique testée uniquement
+sur des données synthétiques) :
+1. **Feu HSV** : la lecture de la couleur a été **démontrée sur deux vraies
+   vidéos** (Gau-Bischofsheim : jaune puis rouge ; Shanghai : rouge puis vert,
+   « inconnu » quand la caméra fait sortir le feu de la ROI), avec des plages HSV
+   réglées pour chaque scène. Aucun taux d'accord mesuré image par image.
+2. **Passage au feu rouge** : **aucun franchissement au rouge réel n'a été
+   observé** (à Gau-Bischofsheim, les véhicules franchissent la ligne avant le
+   jaune) ; la règle n'a été démontrée qu'avec un feu **simulé**.
+3. **Calibration et vitesse réelle** : la précision des km/h n'a jamais été
+   mesurée contre une référence ; la calibration de la démo est approximative.
+   Les km/h affichés « est. » sont des **estimations**. Sur l'A40, les véhicules
+   lointains (haut de l'image) et ceux du bas de l'image sont « hors zone de
+   mesure » : le quadrilatère de calibration ne couvre qu'une partie de la
+   chaussée.
+4. **Congestion** : l'essai sur une vraie vidéo dense (Cuttack) est un
+   **échec du détecteur** (1 à 4 véhicules détectés sur une trentaine) : la
+   congestion n'est pas validée sur une scène réelle.
+5. **Suivi et comptage** : parking 4/4 ; autoroute A40 25 contre environ 26 à 28
+   au comptage manuel (véhicules lointains manqués, quelques camions détectés
+   deux fois). Pas de validation chiffrée sur un carrefour ni sur du trafic dense.
+6. **Doubles détections** : `best.pt` produit parfois deux boîtes presque
+   identiques sur un même camion (« car » et « truck ») avec deux IDs. Le
+   contresens n'émet alors qu'une alerte (`wrong_way.duplicate_iou`), mais le
+   comptage (membre 2) peut compter le véhicule deux fois ; la correction de
+   fond relève du détecteur (membre 1 : suppression des doublons toutes classes
+   confondues), non modifié sans accord. `quality.json` et l'Historique
+   **signalent** ces paires (« doublons possibles ») sans corriger les
+   comptages : une paire signalée peut aussi être deux véhicules réels proches
+   (A40 inversée : IDs 163/164).
+7. **Débit** : 5 à 48 images/s mesurés sur la même machine (RTX 4060) selon la
+   charge du système ; un banc d'essai sans interface au même moment donnait
+   aussi 8,5 images/s, la variation ne vient donc pas de l'interface.
+
+Détails :
 
 - **Modèle** : 4 classes (`bus`, `car`, `motorbike`, `truck`), pas 6.
   `best.pt` a été **affiné à partir de `yolo11n.pt` pré-entraîné**
@@ -349,14 +736,22 @@ l'écart en %.
   entraîné depuis zéro. Le jeu d'entraînement est constitué de caméras CCTV de
   Yogyakarta (640×640, avec beaucoup de motos).
 - **Suivi** : sur la vidéo de démo, 6 IDs pour 4 voitures (2 changements d'ID à
-  l'entrée du champ). Le comptage n'est pas affecté.
+  l'entrée du champ). Le comptage n'est pas affecté sur cette vidéo. En général :
+  un véhicule dont l'ID change **exactement** sur la ligne de comptage peut ne
+  pas être compté (le nouvel ID n'a pas d'antécédent) ; un même véhicule ne peut
+  être compté deux fois que si son nouvel ID refranchit la ligne. Le sens est
+  calculé image par image à partir du centre de la boîte et peut basculer quand
+  la boîte tremble ; les comptages utilisent le sens au franchissement. La
+  catégorie enregistrée dans une **alerte** est celle de YOLO à l'image de
+  l'alerte : elle peut différer de celle du véhicule compté (démo : alerte de
+  l'ID 7 en « truck », véhicule compté « car »).
 - **Feux** : la détection HSV est **expérimentale** et n'a été testée que sur des
   données synthétiques. Aucune vidéo réelle avec un feu visible n'était
   disponible ; le feu de la démonstration est **simulé** (mode `schedule`).
 - **Vitesse** : les vitesses ne sont **pas validées en km/h**. La calibration de
   la démo est approximative (largeur d'une voiture ≈ 1,76 m) et la précision
-  réelle n'a pas été mesurée faute de référence ; les km/h sont donc masqués à
-  l'écran.
+  réelle n'a pas été mesurée faute de référence ; les km/h sont donc affichés
+  comme estimations (« est. », « * ») ou masqués selon la préférence.
 - **Franchissement de la ligne d'arrêt : deux cas limites** (sondes de
   `AUDIT_FINAL.md`, comportements prudents qui produisent des oublis, pas de
   fausses alertes) :
@@ -369,8 +764,64 @@ l'écart en %.
      ≈ 0,5 s + 4 images après le vrai passage au rouge n'est **pas** signalé.
 - **Ligne de comptage** : horizontale uniquement (code du membre 2). La ligne
   d'arrêt peut être oblique.
+- **`allowed_directions`** : le sens est mesuré au point au sol au
+  franchissement (m2). Le repli sur le sens du suivi (centre de la boîte) ne sert
+  que pour un déplacement surtout horizontal, où « up »/« down » ont peu de sens.
+  Le comportement n'a été vérifié que sur des données synthétiques et sur la
+  vidéo de démo (feu simulé), où les deux sens coïncident.
+- **Vitesses indicatives** : avec la calibration de démonstration (non
+  vérifiée), les dépassements sont enregistrés comme « Vitesse indicative ». Sur
+  la vidéo de démo, l'ID 7 est signalé à 12,5 km/h pour une médiane de 9,8 km/h
+  sur tout son suivi (limite 10 + marge 2). La stabilisation ne supprime pas
+  cette indication : les estimations brutes restent au-dessus de 12 km/h
+  pendant plusieurs mesures d'affilée (12,7 ; 13,3 ; 12,5 ; 11,7 ; 10,7 dans la
+  fenêtre au déclenchement), ce n'est donc pas un pic isolé. L'exactitude de ces
+  km/h n'est pas connue, ce qui justifie de ne pas la présenter comme une
+  infraction. Pour n'avoir aucune alerte de vitesse non validée, mettre
+  `speed.unverified_alerts` à `"off"`.
+- **Stabilisation des vitesses** : la médiane glissante élimine un pic isolé,
+  pas une erreur durable (calibration fausse, boîte décalée pendant plusieurs
+  images). Elle retarde l'alerte de 2 mesures (fenêtre 5). Les statistiques par
+  véhicule (table `vehicles` : vitesse max/médiane) restent calculées sur les
+  estimations brutes.
+- **Contresens** :
+  - **jamais validé sur une vraie scène de contresens** : aucune vidéo réelle
+    avec un véhicule à contresens n'était disponible. La règle a été vérifiée sur
+    des trajectoires synthétiques, puis avec le vrai modèle sur la vidéo de démo
+    (parking vu de dessus) avec des voies **définies pour le test** : aucune
+    alerte sur la vidéo d'origine, une alerte pour chacun des 4 véhicules
+    comptés sur la même vidéo **inversée dans le temps** (séquence contrôlée) ;
+  - les zones de voie et le sens autorisé sont saisis à la main : une erreur de
+    configuration produit de fausses alertes ;
+  - déplacement mesuré en pixels (perspective non corrigée) : un véhicule
+    lointain ou très lent peut rester sous `min_displacement_px` (faux négatif) ;
+  - une marche arrière ou une manœuvre prolongée dans une voie est
+    indiscernable d'un contresens ;
+  - un changement d'ID ou une disparition remet la confirmation à zéro ; un
+    même véhicule pourrait être signalé deux fois si son ID change **après**
+    une alerte (une alerte par ID).
 - **Congestion** : seuils non évalués sur une vidéo dense, faute de vidéo ; la
   zone (`congestion.zone`) est optionnelle et testée sur données synthétiques.
+- **Assistant documentaire (RAG)** :
+  - les embeddings par défaut sont lexicaux (TF-IDF) : une question formulée
+    avec d'autres mots peut ne rien trouver, ou ramener un passage peu
+    pertinent (mesuré le 23/12/2026 : sur 10 questions de démonstration, `bge-m3`
+    place un passage pertinent en tête pour les 10, TF-IDF pour une partie
+    seulement) ;
+  - aucun document réglementaire ni pédagogique n'est livré ;
+  - le mode LLM (Ollama) est optionnel. Seule la présence de citations valides
+    est contrôlée, pas la fidélité de chaque phrase. Avec `qwen2.5:1.5b`
+    (valeur par défaut), les réponses omettent souvent les citations et sont
+    alors rejetées (seuls les passages s'affichent) ; `qwen3:14b` a produit des
+    réponses citées correctes, en 50 à 85 s par question (RTX 4060) ;
+  - pas d'OCR : un PDF scanné n'est pas indexé.
+- **Explicabilité** :
+  - les explications reprennent les données enregistrées ; elles ne valident
+    pas les alertes ;
+  - la carte d'occlusion est expérimentale et n'explique pas le raisonnement
+    interne du réseau ;
+  - les événements enregistrés avant m2 n'ont pas de source de direction
+    (« non enregistré »).
 - **Confidentialité** : les captures peuvent montrer des plaques. Elles restent
   en local dans `results/` (ignoré par Git) et peuvent être désactivées avec
   `output.save_captures: false`.
@@ -379,4 +830,6 @@ l'écart en %.
 
 - Dataset : Roboflow Universe « Vehicle Detection v2 » (skripsi-1qzlz), CC BY 4.0.
 - Vidéo de démonstration : Intel IoT DevKit sample-videos, CC BY 4.0.
+- Vidéos de test supplémentaires : Wikimedia Commons (CC0, CC BY 3.0,
+  CC BY-SA 3.0), auteurs et attributions dans `docs/VIDEOS_TEST.md`.
 - Ultralytics YOLO : AGPL-3.0.

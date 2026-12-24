@@ -1,0 +1,123 @@
+{
+  "_commentaire": "Configuration de DEMONSTRATION du contresens, a utiliser avec la sequence CONTROLEE videos/input/car-detection_inverse.mp4 (python tools/inverser_video.py). Memes reglages que config.demo.json (calibration APPROXIMATIVE non verifiee, feu SIMULE) + deux voies DE TEST definies d'apres les trajectoires observees dans la video d'origine (gauche : vers le bas ; droite : vers le haut). Le parking filme n'a aucun sens de circulation reglementaire : ces voies servent uniquement a illustrer la regle. min_observations (6) > window (5) : un saut isole de la boite (occultation, changement de vehicule) ne peut pas declencher seul une alerte.",
+  "line_y": 216,
+  "calibration": {
+    "image_points": [
+      [
+        0,
+        0
+      ],
+      [
+        768,
+        0
+      ],
+      [
+        768,
+        432
+      ],
+      [
+        0,
+        432
+      ]
+    ],
+    "width_m": 12.07,
+    "length_m": 6.79
+  },
+  "speed": {
+    "calibration_status": "unverified",
+    "limit_kmh": 10.0,
+    "margin_kmh": 2.0,
+    "min_consecutive": 5
+  },
+  "traffic_light": {
+    "mode": "schedule",
+    "cycle": [
+      [
+        "green",
+        6.0
+      ],
+      [
+        "yellow",
+        2.0
+      ],
+      [
+        "red",
+        7.0
+      ]
+    ],
+    "offset_s": 0.0
+  },
+  "stop_line": {
+    "points": [
+      [
+        0,
+        300
+      ],
+      [
+        768,
+        300
+      ]
+    ],
+    "crossing_direction": "down"
+  },
+  "violations": {
+    "confirm_frames": 3,
+    "min_red_duration_s": 0.5
+  },
+  "congestion": {
+    "low_threshold": 2,
+    "high_threshold": 4,
+    "slow_speed_kmh": 5.0,
+    "min_duration_s": 3.0
+  },
+  "wrong_way": {
+    "lanes": [
+      {
+        "name": "voie_gauche",
+        "allowed_direction": "down",
+        "zone": [
+          [
+            0,
+            0
+          ],
+          [
+            300,
+            0
+          ],
+          [
+            300,
+            432
+          ],
+          [
+            0,
+            432
+          ]
+        ]
+      },
+      {
+        "name": "voie_droite",
+        "allowed_direction": "up",
+        "zone": [
+          [
+            300,
+            0
+          ],
+          [
+            768,
+            0
+          ],
+          [
+            768,
+            432
+          ],
+          [
+            300,
+            432
+          ]
+        ]
+      }
+    ],
+    "min_observations": 6,
+    "window": 5
+  }
+}
