@@ -21,3 +21,5 @@ matplotlib==3.11.2
 pypdf==6.21.4
 # Appels HTTP à Ollama (optionnel) dans src/rag.py ; déjà requis par ultralytics.
 requests==2.34.2
+# Authentification (src/auth.py) : hachage des mots de passe Argon2id.
+argon2-cffi==25.1.0

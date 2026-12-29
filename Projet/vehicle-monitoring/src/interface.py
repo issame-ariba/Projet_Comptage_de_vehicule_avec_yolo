@@ -34,7 +34,7 @@ from .main import (PROJECT_ROOT, SPEED_ALERTS_INDICATIVE, SPEED_ALERTS_OFF, SPEE
                    speed_display_mode)
 from config import ConfigError, load_config, resolve_path
 
-from . import app_settings
+from . import app_settings, auth
 from . import statistics as stats
 from . import ui_theme as theme
 from .database import Database
@@ -362,7 +362,13 @@ PAGES = (("dashboard", "Tableau de bord", "dashboard"),
          ("history", "Historique", "history"),
          ("assistant", "Assistant RAG", "assistant"),
          ("explain", "Explicabilité", "explain"),
-         ("settings", "Paramètres", "settings"))
+         ("settings", "Paramètres", "settings"),
+         ("users", "Utilisateurs", "users"))
+# Permission nécessaire pour ouvrir chaque page (src/auth.py).
+PAGE_PERMISSIONS = {"dashboard": auth.RESULTS_VIEW, "supervision": auth.ANALYSIS_RUN,
+                    "events": auth.ALERTS_VIEW, "history": auth.HISTORY_VIEW,
+                    "assistant": auth.RAG_ASK, "explain": auth.EXPLAIN_VIEW,
+                    "settings": auth.SETTINGS_EDIT, "users": auth.USERS_MANAGE}
 ANALYSIS_STATUS_FR = {"completed": "terminée", "stopped": "arrêtée", "error": "en erreur",
                       "running": "en cours"}
 ALL_ANALYSES = "Toutes les analyses"
@@ -380,9 +386,17 @@ def analysis_status_fr(analysis):
 class TrafficApp(tk.Tk):
     POLL_MS = 40
 
-    def __init__(self, config_path=None, video_path=None):
+    def __init__(self, config_path=None, video_path=None, session=None, auth_service=None):
+        """``session`` / ``auth_service`` : session ouverte par la page de connexion
+        (``launch``). Sans eux (tests, scripts), l'application fonctionne sans
+        authentification, avec tous les droits : la protection par mot de passe
+        concerne l'application lancée normalement (``python -m src.main``)."""
         _enable_windows_dpi_awareness()
         super().__init__()
+        if (session is None) != (auth_service is None):
+            raise ValueError("session et auth_service vont ensemble")
+        self.session, self.auth = session, auth_service
+        self.logout_requested = False
         self.title("Surveillance intelligente du trafic routier")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.geometry(f"{min(1600, int(sw * 0.95))}x{min(980, int(sh * 0.9))}+10+10")
@@ -423,9 +437,78 @@ class TrafficApp(tk.Tk):
         self.config_var.trace_add("write", lambda *_: self._update_selection_info())
         self._update_selection_info()
         self._poll_job = self.after(self.POLL_MS, self._poll)
+        self._session_job = None
+        if self.auth is not None:
+            # activité clavier / souris : repousse l'expiration de la session
+            self.bind_all("<KeyPress>", lambda e: self.auth.touch(self.session), add="+")
+            self.bind_all("<ButtonPress>", lambda e: self.auth.touch(self.session), add="+")
+            self._session_job = self.after(self.SESSION_CHECK_MS, self._check_session)
         self.refresh_history()
         self.refresh_stats(interactive=False)
         theme.enable_dark_title_bar(self)
+
+    # ------------------------------------------------------------ authentification
+    SESSION_CHECK_MS = 30_000
+
+    def allowed(self, permission):
+        """Affichage : la session a-t-elle cette permission ? (sans message)"""
+        return self.session is None or self.session.can(permission)
+
+    def require(self, permission):
+        """Contrôle d'accès avant une action : True si autorisée ; sinon message
+        « Accès refusé » (ou session expirée -> retour à la connexion) et False.
+        Vérifié auprès d'AuthService (compte relu en base), pas seulement à l'affichage."""
+        if self.auth is None:
+            return True
+        try:
+            self.auth.require(self.session, permission)
+        except auth.PermissionDenied as exc:
+            _logger().warning("Accès refusé : %s -> %s", self.session.username, permission)
+            messagebox.showerror("Accès refusé", str(exc))
+            return False
+        except auth.SessionExpired as exc:
+            self.session_lost(str(exc))
+            return False
+        return True
+
+    def _check_session(self):
+        """Expiration par inactivité (jamais pendant une analyse en cours)."""
+        self._session_job = None
+        if self.auth is None or self.logout_requested:
+            return
+        if not self.controller.is_running():
+            try:
+                self.auth.validate(self.session)
+            except auth.SessionExpired as exc:
+                self.session_lost(str(exc))
+                return
+        else:
+            self.auth.touch(self.session)
+        self._session_job = self.after(self.SESSION_CHECK_MS, self._check_session)
+
+    def session_lost(self, reason):
+        """Session expirée ou compte désactivé : retour à la page de connexion."""
+        if self.logout_requested:
+            return
+        _logger().info("Session fermée : %s", reason)
+        self.logout_requested = True
+        self.auth.logout(self.session, "session perdue")
+        messagebox.showwarning("Session fermée", reason)
+        self._on_close(force=True)
+
+    def logout(self):
+        """Bouton « Se déconnecter » : ferme la session et revient à la connexion."""
+        if self.auth is None:
+            return
+        if self.controller.is_running():
+            release_tk_garbage()
+            if not messagebox.askyesno("Se déconnecter",
+                                       "Une analyse est en cours. L'arrêter et se déconnecter ?"):
+                return
+        self.logout_requested = True
+        self.auth.logout(self.session)
+        _logger().info("Déconnexion : %s", self.session.username)
+        self._on_close(force=True)
 
     # ------------------------------------------------------------ helpers
     def _tree(self, parent, columns, widths, height=8, hscroll=False):
@@ -516,7 +599,7 @@ class TrafficApp(tk.Tk):
                  anchor="e").pack(side="right", padx=14)
         self.notebook = ttk.Notebook(main, style="Pages.TNotebook")
         self.notebook.pack(fill="both", expand=True)
-        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._sync_nav())
+        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
         self._build_dashboard()
         self._build_supervision()
         self._build_events()
@@ -530,7 +613,24 @@ class TrafficApp(tk.Tk):
         from .ui_settings import SettingsPage
         self.settings_page = SettingsPage(self)
         self.pages["settings"] = self.settings_page.frame
+        # gestion des comptes : construite seulement pour un administrateur connecté
+        if self.auth is not None and self.allowed(auth.USERS_MANAGE):
+            from .ui_users import UsersPage
+            self.users_page = UsersPage(self)
+            self.pages["users"] = self.users_page.frame
+        self._apply_role()
         self.show_page("supervision")
+
+    def _apply_role(self):
+        """Masque la navigation vers les pages interdites et désactive les boutons
+        d'actions réservées (le contrôle qui fait foi reste ``require``)."""
+        for key, (row, *_rest) in self._nav.items():
+            if key not in self.pages or not self.allowed(PAGE_PERMISSIONS.get(key, auth.RESULTS_VIEW)):
+                row.pack_forget()
+        if not self.allowed(auth.CONFIG_CHOOSE):
+            self.config_button.state(["disabled"])
+        if not self.allowed(auth.RAG_REBUILD):
+            self.assistant_tab.build_button.state(["disabled"])
 
     def _build_sidebar(self):
         side = tk.Frame(self, bg=theme.SIDEBAR, width=272, highlightthickness=0)
@@ -562,6 +662,16 @@ class TrafficApp(tk.Tk):
                 w.bind("<Button-1>", lambda e, k=key: self.show_page(k))
                 w.bind("<Enter>", lambda e, k=key: self._nav_hover(k, True))
                 w.bind("<Leave>", lambda e, k=key: self._nav_hover(k, False))
+        if self.session is not None:
+            who = tk.Frame(side, bg=theme.SIDEBAR)
+            who.pack(side="bottom", fill="x", padx=20, pady=(0, 4))
+            tk.Label(who, text=f"Connecté : {self.session.display_name}", bg=theme.SIDEBAR,
+                     fg=theme.TEXT, font=self.fonts.small, anchor="w").pack(anchor="w")
+            tk.Label(who, text=f"Rôle : {self.session.role_label}", bg=theme.SIDEBAR,
+                     fg=theme.ACCENT, font=self.fonts.small, anchor="w").pack(anchor="w")
+            self.logout_btn = self._button(who, "Se déconnecter", self.logout, "logout",
+                                           style="Ghost.TButton")
+            self.logout_btn.pack(fill="x", pady=(6, 0))
         foot = tk.Frame(side, bg=theme.SIDEBAR)
         foot.pack(side="bottom", fill="x", padx=20, pady=16)
         self.run_dot = tk.Label(foot, text="●", bg=theme.SIDEBAR, fg=theme.MUTED, font=self.fonts.body)
@@ -583,6 +693,16 @@ class TrafficApp(tk.Tk):
         current = self.notebook.select() if hasattr(self, "notebook") else ""
         return next((k for k, f in self.pages.items() if str(f) == current), None)
 
+    def _tab_changed(self):
+        """Sélection directe d'une page (hors menu) : même contrôle que ``show_page``."""
+        key = self._current_page()
+        if key in PAGE_PERMISSIONS and not self.allowed(PAGE_PERMISSIONS[key]):
+            self.require(PAGE_PERMISSIONS[key])          # message « Accès refusé »
+            if "supervision" in self.pages:
+                self.notebook.select(self.pages["supervision"])
+            return
+        self._sync_nav()
+
     def _sync_nav(self):
         current = self._current_page()
         for key, (row, mark, ic, tx) in self._nav.items():
@@ -595,6 +715,8 @@ class TrafficApp(tk.Tk):
             tx.configure(fg=theme.TEXT if on else theme.MUTED)
 
     def show_page(self, key):
+        if key in self.pages and key in PAGE_PERMISSIONS and not self.require(PAGE_PERMISSIONS[key]):
+            return
         if key in self.pages:
             self.notebook.select(self.pages[key])
             self._sync_nav()
@@ -695,7 +817,8 @@ class TrafficApp(tk.Tk):
         ttk.Label(source, text="Configuration", style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=3)
         ttk.Entry(source, textvariable=self.config_var).grid(row=2, column=1, columnspan=2,
                                                              sticky="we", padx=8)
-        self._button(source, "Choisir…", self.choose_config, "folder").grid(row=2, column=3, sticky="we")
+        self.config_button = self._button(source, "Choisir…", self.choose_config, "folder")
+        self.config_button.grid(row=2, column=3, sticky="we")
         self.selection_label = ttk.Label(source, textvariable=self.selection_var, style="Muted.TLabel",
                                          wraplength=1100, justify="left")
         self.selection_label.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
@@ -1078,6 +1201,10 @@ class TrafficApp(tk.Tk):
             if avoided:
                 lines.append("Doubles comptages évités (franchissement non compté) : " + ", ".join(
                     f"ID {k} = ID {v['duplicate_of']} ({v['rule'].split()[0]})" for k, v in avoided.items()))
+            late = quality.get("late_entry_counts") or {}
+            if late:
+                lines.append("Comptés par la règle E1 (apparus juste après la ligne) : " + ", ".join(
+                    f"ID {k} (image {v['frame']})" for k, v in late.items()))
             if sup:
                 lines.append("Alertes de contresens écartées comme doublons : "
                              + ", ".join(f"ID {k} (doublon de {v})" for k, v in sup.items()))
@@ -1208,6 +1335,8 @@ class TrafficApp(tk.Tk):
             self._show_frame(draw_preview_overlay(raw[1], cfg))
 
     def choose_config(self):
+        if not self.require(auth.CONFIG_CHOOSE):
+            return
         path = filedialog.askopenfilename(title="Choisir une configuration", initialdir=PROJECT_ROOT,
                                           filetypes=[("JSON", "*.json")])
         if path:
@@ -1239,6 +1368,8 @@ class TrafficApp(tk.Tk):
             return None
 
     def start_analysis(self):
+        if not self.require(auth.ANALYSIS_RUN):
+            return
         video = self.video_var.get().strip()
         if not video or not Path(video).exists():
             messagebox.showerror("Vidéo manquante", "Sélectionnez une vidéo existante."
@@ -1366,6 +1497,8 @@ class TrafficApp(tk.Tk):
 
     # ------------------------------------------------------------ relecture
     def replay_analysis(self, analysis_id=None, start_s=0.0):
+        if not self.require(auth.ANALYSIS_RUN):
+            return False
         """Relit la vidéo annotée d'une analyse (la dernière si ``analysis_id`` est None)."""
         if self.controller.is_running():
             messagebox.showinfo("Lecture", "Attendez la fin de l'analyse en cours (ou arrêtez-la).")
@@ -1785,6 +1918,8 @@ class TrafficApp(tk.Tk):
         self.capture_label.configure(image="", text="Pas de capture pour cet événement")
 
     def set_review(self, status):
+        if not self.require(auth.ALERTS_REVIEW):
+            return
         sel = self.event_tree.selection()
         if not sel:
             messagebox.showinfo("Historique", "Sélectionnez d'abord un événement.")
@@ -1814,6 +1949,8 @@ class TrafficApp(tk.Tk):
                                             filetypes=[("PDF", "*.pdf")])
 
     def export_events(self):
+        if not self.require(auth.REPORTS_EXPORT):
+            return
         db = self._db()
         if db is None:
             return
@@ -1827,6 +1964,8 @@ class TrafficApp(tk.Tk):
             messagebox.showinfo("Export CSV", f"{len(events)} événements exportés :\n{path}")
 
     def export_vehicles(self):
+        if not self.require(auth.REPORTS_EXPORT):
+            return
         analysis_id = self._selected_analysis()
         if analysis_id is None:
             messagebox.showinfo("Export CSV", "Sélectionnez une analyse dans la liste.")
@@ -1843,6 +1982,8 @@ class TrafficApp(tk.Tk):
             messagebox.showinfo("Export CSV", f"{len(rows)} véhicules exportés :\n{path}")
 
     def export_report_pdf(self):
+        if not self.require(auth.REPORTS_EXPORT):
+            return
         """Rapport PDF de l'analyse affichée (tableau de bord) ou sélectionnée (historique)."""
         current = self._current_page()
         aid = self._selected_analysis() if current == "history" else self._stats_analysis_id()
@@ -2088,6 +2229,8 @@ class TrafficApp(tk.Tk):
         self._canvas.get_tk_widget().pack(fill="both", expand=True)
 
     def export_stats(self):
+        if not self.require(auth.REPORTS_EXPORT):
+            return
         data = self._stats_data()
         if data is None:
             return
@@ -2116,6 +2259,12 @@ class TrafficApp(tk.Tk):
                     self.after_cancel(pending)
                 except tk.TclError:
                     pass
+        sjob, self._session_job = getattr(self, "_session_job", None), None
+        if sjob is not None:
+            try:
+                self.after_cancel(sjob)
+            except tk.TclError:
+                pass
         job, self._poll_job = getattr(self, "_poll_job", None), None
         if job is not None:
             try:
@@ -2128,7 +2277,12 @@ class TrafficApp(tk.Tk):
     CLOSE_WAIT_MS = 100
     CLOSE_TIMEOUT_S = 10.0
 
-    def _on_close(self):
+    def _on_close(self, force=False):
+        if self.controller.is_running() and force:
+            self.controller.stop()
+            self._close_deadline = time.monotonic() + self.CLOSE_TIMEOUT_S
+            self._close_when_stopped()
+            return
         if self.controller.is_running():
             release_tk_garbage()
             if not messagebox.askyesno("Quitter", "Une analyse est en cours. L'arrêter et quitter ?"):
@@ -2153,15 +2307,40 @@ class TrafficApp(tk.Tk):
         self.destroy()
 
 
-def launch(config_path=None, video_path=None):
-    app = TrafficApp(config_path, video_path)
-    if video_path:
-        app.after(300, lambda: app._preview(str(video_path)))
-    app.mainloop()
-    # après la fermeture : attendre la fin du thread d'analyse dans le thread
-    # principal, pour qu'aucun objet Tk ne soit détruit ailleurs à l'arrêt
-    app.controller.join(timeout=5)
-    gc.collect()
+def launch(config_path=None, video_path=None, auth_db=None, credentials_path=None):
+    """Page de connexion, puis application ; « Se déconnecter » revient à la
+    connexion. Base des comptes vide : crée les 2 comptes de démonstration."""
+    from .ui_login import ask_login
+    store = auth.AuthStore(auth_db or auth.DEFAULT_DB_PATH)
+    service = auth.AuthService(store)
+    credentials = credentials_path or auth.DEMO_CREDENTIALS_PATH
+    created = auth.ensure_demo_accounts(store, credentials)
+    notice = (f"Comptes de démonstration créés : identifiants dans {credentials}."
+              if created else "Deux rôles : Administrateur (accès complet) et Opérateur "
+                              "(analyses, alertes, explicabilité, RAG, historique, rapports).")
+    try:
+        while True:
+            session = ask_login(service, notice)
+            gc.collect()
+            if session is None:
+                return
+            _logger().info("Connexion : %s (%s)", session.username, session.role)
+            app = TrafficApp(config_path, video_path, session=session, auth_service=service)
+            if video_path:
+                app.after(300, lambda a=app: a._preview(str(video_path)))
+            app.mainloop()
+            # après la fermeture : attendre la fin du thread d'analyse dans le thread
+            # principal, pour qu'aucun objet Tk ne soit détruit ailleurs à l'arrêt
+            app.controller.join(timeout=5)
+            service.logout(session, "fermeture de l'application")
+            logout = app.logout_requested
+            del app
+            gc.collect()
+            if not logout:
+                return
+            notice = "Vous êtes déconnecté."
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

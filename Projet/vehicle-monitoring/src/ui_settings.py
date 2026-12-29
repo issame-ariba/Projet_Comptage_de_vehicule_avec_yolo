@@ -22,7 +22,7 @@ import cv2
 
 from config import DEFAULT_CONFIG, PROJECT_ROOT, ConfigError, _deep_merge, validate_config
 
-from . import app_settings
+from . import app_settings, auth
 from . import scenes as scenes_mod
 from . import ui_theme as theme
 
@@ -355,11 +355,16 @@ class SettingsPage:
         return _raw
 
     def save_display(self):
+        if not self.app.require(auth.SETTINGS_EDIT):
+            self.show_est.set(self.app.settings["show_estimated_speeds"])
+            return
         self.app.settings["show_estimated_speeds"] = bool(self.show_est.get())
         app_settings.save(self.app.settings)
         self.app.status_var.set("Préférence d'affichage enregistrée (appliquée à la prochaine analyse).")
 
     def save_model(self):
+        if not self.app.require(auth.SETTINGS_EDIT):
+            return
         idx = self.model_combo.current()
         chosen = self._models[idx - 1][0] if idx > 0 else ""
         self.app.settings["detection_model"] = chosen
@@ -368,6 +373,8 @@ class SettingsPage:
                                 "(appliqué à la prochaine analyse).")
 
     def save_scene(self):
+        if not self.app.require(auth.SETTINGS_EDIT):
+            return None
         raw = self.validate()
         if raw is None:
             return None
@@ -401,6 +408,8 @@ class SettingsPage:
 
     # ---------------------------------------------------------------- calibration
     def open_calibration(self):
+        if not self.app.require(auth.SETTINGS_EDIT):
+            return
         video = self.app.video_var.get().strip()
         if not video or not Path(video).is_file():
             self._say("Choisissez d'abord une vidéo existante (page « Supervision vidéo »).", False)

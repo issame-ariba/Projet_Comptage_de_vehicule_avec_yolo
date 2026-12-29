@@ -5,6 +5,7 @@ question, carte d'occlusion) tournent dans un thread secondaire qui ouvre sa
 propre connexion SQLite ; seul le thread Tk touche aux widgets, en
 interrogeant le résultat avec ``after``.
 """
+import gc
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -12,7 +13,7 @@ from tkinter import messagebox, ttk
 
 from config import PROJECT_ROOT, resolve_path
 
-from . import assistant
+from . import assistant, auth
 from . import explainability as xai
 from . import rag
 from . import ui_theme as theme
@@ -41,6 +42,11 @@ class _Worker:
             except Exception as exc:          # remonté tel quel à l'interface
                 self.error = exc
         self.result = self.error = None
+        # objets Tk devenus inutiles (fenêtre fermée après une déconnexion, graphiques…) :
+        # libérés ICI, dans le thread principal ; sinon le ramasse-miettes peut les détruire
+        # dans le thread de travail (« main thread is not in main loop », Tcl_AsyncDelete),
+        # constaté le 29/12/2026 : reconstruction de l'index après déconnexion / reconnexion.
+        gc.collect()
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
         self._done = done
@@ -195,6 +201,8 @@ class AssistantTab:
             + ("" if cats["reglementaire"] else " Aucun document réglementaire indexé."))
 
     def build_index(self):
+        if not self.app.require(auth.RAG_REBUILD):
+            return
         rag_cfg = self._rag_cfg()
         if rag_cfg is None or self.worker.busy():
             return
@@ -229,6 +237,8 @@ class AssistantTab:
             self.analysis.current(0)
 
     def ask(self):
+        if not self.app.require(auth.RAG_ASK):
+            return
         question = self.question_var.get().strip()
         if self.worker.busy():
             self.app.status_var.set("Assistant occupé (index en construction ou question en cours) : "
@@ -398,6 +408,8 @@ class ExplainTab:
         self.explain_selected()
 
     def explain_selected(self):
+        if not self.app.require(auth.EXPLAIN_VIEW):
+            return
         sel = self.event_tree.selection()
         if not sel:
             return
@@ -415,6 +427,8 @@ class ExplainTab:
                          "ligne d'arrêt ; bleu : ligne de comptage (paramètres).")
 
     def explain_track(self):
+        if not self.app.require(auth.EXPLAIN_VIEW):
+            return
         aid = self._analysis_id()
         if aid is None or not self.track.get():
             return

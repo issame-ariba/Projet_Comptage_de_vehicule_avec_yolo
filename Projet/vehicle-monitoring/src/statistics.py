@@ -18,16 +18,29 @@ import numpy as np
 EVENT_CSV_COLUMNS = ["analysis_id", "event_id", "event_type", "video_time_s", "frame_index",
                      "track_id", "vehicle_class", "speed_kmh", "speed_limit_kmh",
                      "light_state", "confidence", "snapshot_path", "review_status",
-                     "details_json", "calibration_status"]
+                     "details_json", "speed_nature", "calibration_status"]
 # details_json : détails de l'événement en JSON (ex. contresens : sens observé,
 # sens autorisé, voie, déplacement ; vitesse : fenêtre de lissage, valeurs brutes).
 VEHICLE_CSV_COLUMNS = ["analysis_id", "track_id", "vehicle_class", "first_time_s",
                        "last_time_s", "direction", "counted", "counted_time_s",
                        "last_speed_kmh", "max_speed_kmh", "median_speed_kmh",
-                       "n_speed_samples", "calibration_status"]
+                       "n_speed_samples", "speed_nature", "calibration_status"]
 # calibration_status (dernière colonne, ajoutée après l'audit) : "verified",
 # "unverified" ou "absente". Les km/h ne sont issus d'une calibration vérifiée
 # que pour "verified" ; sinon ce sont des estimations brutes NON validées.
+# speed_nature (26/12/2026) dit en clair la nature des km/h de la ligne, pour qu'une
+# estimation ne soit jamais lue comme une mesure (vide si la ligne n'a aucun km/h).
+SPEED_NATURE = {"verified": "mesure (calibration verifiee)",
+                "unverified": "estimation NON validee - pas une mesure"}
+SPEED_NATURE_UNKNOWN = "estimation NON validee - statut de calibration inconnu"
+_SPEED_FIELDS = ("speed_kmh", "last_speed_kmh", "max_speed_kmh", "median_speed_kmh")
+
+
+def speed_nature(row):
+    """Nature des km/h d'une ligne d'export (vide si la ligne n'a aucune vitesse)."""
+    if all(row.get(k) in (None, "") for k in _SPEED_FIELDS):
+        return ""
+    return SPEED_NATURE.get(row.get("calibration_status"), SPEED_NATURE_UNKNOWN)
 STATS_CSV_COLUMNS = ["analysis_id", "dimension", "key", "value"]
 
 
@@ -242,13 +255,18 @@ def _with_details_json(events):
     return out
 
 
+def _with_speed_nature(rows):
+    return [{**r, "speed_nature": speed_nature(r)} for r in rows]
+
+
 def export_events_csv(events, path, calibration_status=None):
-    return _write_csv(_with_calibration(_with_details_json(events), calibration_status), path,
-                      EVENT_CSV_COLUMNS, {"event_id": "id"})
+    rows = _with_speed_nature(_with_calibration(_with_details_json(events), calibration_status))
+    return _write_csv(rows, path, EVENT_CSV_COLUMNS, {"event_id": "id"})
 
 
 def export_vehicles_csv(vehicles, path, calibration_status=None):
-    return _write_csv(_with_calibration(vehicles, calibration_status), path, VEHICLE_CSV_COLUMNS)
+    rows = _with_speed_nature(_with_calibration(vehicles, calibration_status))
+    return _write_csv(rows, path, VEHICLE_CSV_COLUMNS)
 
 
 def export_stats_csv(rows, path):

@@ -34,7 +34,8 @@ CONGESTION_HEX = {"fluide": GREEN, "modérée": ORANGE, "dense": RED}
 ICONS = {"dashboard": "\uE80F", "video": "\uE714", "events": "\uE7BA", "history": "\uE81C",
          "assistant": "\uE8BD", "explain": "\uE946", "settings": "\uE713", "play": "\uE768",
          "pause": "\uE769", "stop": "\uE71A", "fullscreen": "\uE740", "folder": "\uE838",
-         "export": "\uEDE1", "refresh": "\uE72C", "replay": "\uE7F6", "search": "\uE721"}
+         "export": "\uEDE1", "refresh": "\uE72C", "replay": "\uE7F6", "search": "\uE721",
+         "users": "\uE716", "lock": "\uE72E", "logout": "\uE7E8"}
 
 
 def _first_font(root, names, fallback):

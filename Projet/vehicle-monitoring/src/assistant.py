@@ -47,6 +47,32 @@ RULE_MARKERS = ("regle", "comment", "pourquoi", "definition", "signifie", "qu'es
                 "seuil", "parametre", "principe")
 
 
+# Attributs que le système n'enregistre PAS (aucun module ne les mesure) : une question
+# qui les vise reçoit une mention explicite au lieu de faits génériques (audit du 25/12/2026).
+UNRECORDED_TERMS = {
+    "marque": "la marque", "couleur": "la couleur", "plaque": "la plaque d'immatriculation",
+    "immatricul": "la plaque d'immatriculation", "conducteur": "le conducteur",
+    "chauffeur": "le conducteur", "passager": "les passagers", "visage": "les visages",
+}
+
+
+def unrecorded_attributes(question):
+    """Attributs non enregistrés que vise la question (liste sans doublon, dans l'ordre)."""
+    q = rag.fold(question or "")
+    found = []
+    for term, label in UNRECORDED_TERMS.items():
+        if term in q and label not in found:
+            found.append(label)
+    return found
+
+
+def unrecorded_note(attributes):
+    return ("Information non enregistrée : le système n'enregistre pas " + ", ".join(attributes)
+            + ". Il conserve seulement, pour chaque véhicule suivi, son identifiant de suivi, sa "
+            "catégorie (modèle YOLO), son sens, ses instants de passage, sa vitesse estimée et ses "
+            "alertes. Aucune réponse n'est donnée sur ce point ; les faits ci-dessous ne la remplacent pas.")
+
+
 def analysis_topics(question):
     """Thèmes d'une question sur les résultats d'une analyse ; () si la question
     ne porte pas sur des données (question de règle ou de fonctionnement)."""
@@ -81,9 +107,10 @@ class AssistantReply:
     facts_note: str = ""
     documents: object = None                           # rag.Answer | None
     documents_note: str = ""
+    unrecorded_note: str = ""                          # attribut demandé mais non enregistré
 
     def render(self):
-        parts = []
+        parts = [self.unrecorded_note] if self.unrecorded_note else []
         if self.facts or self.facts_note:
             parts.append("1. FAITS — données enregistrées par le système (SQLite, tracks.csv)")
             if self.facts_note:
@@ -132,7 +159,17 @@ def _find_events(db, refs, analysis_id):
 
 def ask(question, db=None, index=None, generator=None, analysis_id=None):
     """Répond à une question. ``db`` : ``Database`` ouverte (ou None) ;
-    ``index`` : ``RagIndex`` (ou None si l'index n'est pas construit)."""
+    ``index`` : ``RagIndex`` (ou None si l'index n'est pas construit).
+    Une question sur un attribut non enregistré (marque, couleur, plaque…) reçoit
+    en tête une mention explicite « Information non enregistrée »."""
+    reply = _ask(question, db, index, generator, analysis_id)
+    attributes = unrecorded_attributes(question)
+    if attributes:
+        reply.unrecorded_note = unrecorded_note(attributes)
+    return reply
+
+
+def _ask(question, db, index, generator, analysis_id):
     question = (question or "").strip()
     if not question:
         raise rag.RagError("Question vide.")

@@ -15,8 +15,10 @@ MODELS_DIR = PROJECT_ROOT / "models"
 
 DEFAULTS = {
     # vitesses estimées (calibration non vérifiée) affichées avec la mention
-    # « ~ … est. » dans l'interface ; False -> politique du fichier de config
-    "show_estimated_speeds": True,
+    # « ~ … est. » dans l'interface ; False -> politique du fichier de config.
+    # Défaut False depuis le 26/12/2026 : tant que la calibration n'est pas validée,
+    # les km/h restent masqués ; l'utilisateur peut les afficher (Paramètres).
+    "show_estimated_speeds": False,
     # calques de l'aperçu vidéo (la vidéo enregistrée garde tout)
     "layers": {"boxes": True, "labels": True, "zones": True},
     # modèle de détection choisi dans l'interface ("" : celui de la configuration,
@@ -96,8 +98,11 @@ def session_config(cfg, settings):
         if path.exists():           # modèle disparu : celui de la configuration
             out["model_path"] = chosen
     speed = out.get("speed") or {}
-    if (settings.get("show_estimated_speeds") and out.get("calibration")
-            and speed.get("calibration_status") != "verified"):
-        speed["show_unverified_kmh"] = True
+    if out.get("calibration") and speed.get("calibration_status") != "verified":
+        # 29/12/2026 : dans l'interface, les km/h d'une calibration NON validée ne sont
+        # affichés que si l'utilisateur coche « Afficher les vitesses estimées », même si
+        # la configuration de la scène les autorise (show_unverified_kmh). Le mode console
+        # (--headless) suit toujours la configuration.
+        speed["show_unverified_kmh"] = bool(settings.get("show_estimated_speeds"))
         out["speed"] = speed
     return out

@@ -115,3 +115,25 @@ def test_exports_indiquent_le_statut_de_calibration(tmp_path):
     p = stats.export_vehicles_csv(vehicles, tmp_path / "v2.csv")
     with open(p, encoding="utf-8-sig") as f:
         assert next(csv.DictReader(f))["calibration_status"] == ""
+
+
+# ---------- 26/12/2026 : une estimation non validée n'est jamais présentée comme une mesure ----------
+def test_exports_disent_si_la_vitesse_est_une_mesure_ou_une_estimation(tmp_path):
+    assert stats.EVENT_CSV_COLUMNS[-2:] == ["speed_nature", "calibration_status"]
+    assert stats.VEHICLE_CSV_COLUMNS[-2:] == ["speed_nature", "calibration_status"]
+    events = [{"analysis_id": 1, "id": 1, "event_type": "speeding", "speed_kmh": 72.0},
+              {"analysis_id": 2, "id": 2, "event_type": "speeding", "speed_kmh": 65.0},
+              {"analysis_id": 1, "id": 3, "event_type": "wrong_way", "speed_kmh": None}]
+    p = stats.export_events_csv(events, tmp_path / "e.csv",
+                                calibration_status={1: "unverified", 2: "verified"})
+    with open(p, encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    assert rows[0]["speed_nature"] == "estimation NON validee - pas une mesure"
+    assert rows[1]["speed_nature"] == "mesure (calibration verifiee)"
+    assert rows[2]["speed_nature"] == ""                     # pas de km/h : rien à qualifier
+    assert rows[0]["speed_kmh"] == "72.0"                    # valeur brute conservée
+    vehicles = [{"analysis_id": 1, "track_id": 4, "median_speed_kmh": 40}]
+    p = stats.export_vehicles_csv(vehicles, tmp_path / "v.csv")   # statut inconnu
+    with open(p, encoding="utf-8-sig") as f:
+        row = next(csv.DictReader(f))
+    assert row["speed_nature"].startswith("estimation NON validee")

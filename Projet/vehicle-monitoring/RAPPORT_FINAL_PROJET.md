@@ -904,17 +904,38 @@ véhicules à Cuttack, avec des erreurs, § 13.4).
 
 ### 13.12 Démonstration (8 minutes) et commandes
 
+*Mis à jour le 25/12/2026 après deux répétitions dans la vraie interface.
+Déroulé complet, résultats attendus, texte oral et plan de secours :
+`docs/DEMO_SOUTENANCE.md`.*
+
+**Comptage vérifié à l'œil** (scène « Parking (demo initiale) », 377 images,
+ligne y = 216). Sur une planche d'une image sur 6, on voit 4 voitures
+franchir la ligne. L'application en compte **4**, avec le bon sens et au bon
+moment :
+
+| ID | Sens | Compté à |
+|---|---|---|
+| #1 | vers le haut | 6,4 s |
+| #7 | vers le bas | 16,56 s |
+| #11 | vers le haut | 16,96 s |
+| #17 | vers le bas | 26,64 s |
+
+Deux fragments d'ID (#4 et #8) ne sont pas comptés, donc il n'y a pas de
+double.
+
 | Temps | Action | Message clé |
 |---|---|---|
-| 0:00 | `python -m src.main`, scène « Parking (démo) », Lancer | pipeline complet ; feu **simulé** annoncé |
-| 1:00 | onglet Véhicules et vitesses | km/h estimés seulement si calibré ; sinon « non disponible » |
-| 1:45 | Infractions → Voir la séquence → Expliquer | une alerte est potentielle, ou simulée |
-| 2:45 | scène « Nouvelle - Trafic dense E18 Lysaker » ; Historique : « 1 évité(s) » ; Explicabilité ID 463 | garde anti-double comptage traçable |
-| 4:00 | Paramètres → Modèle de détection → `best_5classes_v1.pt` ; scène « Nouvelle - Intersection (Tioumen) » | note des 5 classes ; modèle expérimental |
-| 5:00 | tableaux § 13.3 et § 13.4 | meilleur à l'image, pas partout en comptage |
-| 6:00 | Assistant RAG : « Combien de véhicules ont été comptés ? » | chiffres de la base, sources citées |
-| 6:45 | Historique, export CSV et PDF, fermeture pendant une analyse | plus d'erreur Tkinter |
-| 7:30 | limites (§ 13.11) | ce qui reste simulé ou à valider |
+| avant | analyses pré-calculées : Lysaker (41 s, 45 véhicules) et A40 inversée (33 s, 21 contresens) | rien à attendre devant le jury |
+| 0:00 | texte oral : détection, suivi, comptage, règles | — |
+| 0:40 | Parking (demo initiale), Lancer (25 s) : 4 comptés | comptage vérifiable à l'œil ; feu **simulé** |
+| 1:30 | Véhicules et vitesses | km/h « * estimée », pas des mesures |
+| 2:00 | Infractions : feu rouge n° 2 (Simulation) → Voir la séquence → Arrêter → Expliquer | éléments qui déclenchent la règle |
+| 3:15 | Infractions, analyse A40 inversée : 21 contresens (Séquence contrôlée) | contrôlé, pas réel |
+| 4:00 | Historique Lysaker « 1 évité(s) » → Explicabilité ID 463 | garde anti-double comptage |
+| 4:50 | RAG : règle du feu rouge (source README § 6), comptage (4, base SQLite), question hors sujet (« pas trouvé ») | sources vérifiables, pas d'invention |
+| 6:15 | Historique : export CSV et PDF | traçabilité |
+| 6:50 | Paramètres : les deux modèles | 5 classes expérimental |
+| 7:20 | conclusion : réel / simulé / limites | — |
 
 ```powershell
 cd C:\Projet_Comptage_de_vehicule_avec_yolo\Projet\vehicle-monitoring
@@ -926,3 +947,378 @@ python tools\tester_nouvelles_videos.py autoroute_a40 nouv_trafic_dense_e18_lysa
 python -m src.main --headless --video videos\input\nouvelles\intersection_tioumen.mp4 --config configs\test_velo_tioumen_ligne740.json
 #   (test du vélo, ligne à y=740 ; écrit dans l'historique normal ; modèle 5 classes : le choisir dans Paramètres)
 ```
+
+## 14. Fiabilité réelle de la détection et du comptage (25/12/2026, non commité)
+
+*Section ajoutée le 25/12/2026. Les sections précédentes ne sont pas
+réécrites. Branche `feature/violations-ui`, base `5ef765b` ; aucun commit,
+aucun push, `best.pt` inchangé (SHA-256 `e523a0a4…bc1f`, vérifié).*
+
+### 14.1 Méthode
+
+- **Référence de comptage** (`docs/verification_comptage/franchissements_reference.json`) :
+  175 franchissements relevés par Claude sur 7 scènes, à partir du balayage de
+  la ligne (rangée de pixels empilée dans le temps) et de vues recadrées :
+  3 scènes de **validation** (parking, Tampere, Jiangsu : 45 franchissements)
+  pour régler les paramètres, 4 scènes de **test** (A40, Ramsum, Tioumen,
+  Lysaker : 130) jamais utilisées pour régler. Les autres scènes sont exclues,
+  avec leur raison (caméra mobile, trafic le long de la ligne, Cuttack trop
+  dense, **San Francisco** : téléobjectif, boîtes tronquées sous la ligne).
+  **C'est une proposition, pas une vérité terrain** : protocole de validation
+  humaine dans `docs/PROTOCOLE_VALIDATION_HUMAINE.md`.
+- **Outil** `tools/diagnostic_comptage.py` (`balayage`, `vignettes`,
+  `evaluer`, `rejouer`) : appariement à 0,8 s et 12 % de la largeur ; chaque
+  erreur reçoit une origine : *détecteur* (aucune détection mobile près du
+  point), *perdu avant la ligne* (piste qui s'approche puis disparaît),
+  *apparu après la ligne*, *suivi* (changement d'ID pendant le franchissement),
+  *fusion* (seul un voisin déjà compté est présent), *garde* ; plus doubles,
+  faux positifs et mauvaise classe.
+- **Rejeu** : `tracks.csv` rejoué dans le compteur (mêmes boîtes, mêmes ID
+  ByteTrack). Exact sauf sur 3 analyses par modèle (coordonnées arrondies au
+  pixel) : les chiffres finaux viennent donc de **nouvelles exécutions réelles**
+  du pipeline (18 scènes × 2 modèles, `results/apres_bestpt_25122026`,
+  `results/apres_5classes_25122026`), qui ont confirmé exactement le rejeu.
+
+Deux corrections de la référence ont été faites en cours d'analyse, sur vues
+recadrées sans marqueurs : 9 franchissements de la voie de droite de Jiangsu
+(images et x décalés ; une « deux-roues » était une berline) et le camion
+articulé (centroïde de la boîte entière vers l'image 1940). Elles ont été
+déclenchées par des désaccords avec le modèle 5 classes : biais possible,
+signalé dans le fichier.
+
+### 14.2 Diagnostic quantifié (état de départ, `5ef765b`, garde R1+R2)
+
+Comptages enregistrés, référence corrigée :
+
+| Vidéo (jeu) | Réf. | `best.pt` compté / apparié / doubles | `best_5classes_v1.pt` compté / apparié / doubles |
+|---|---|---|---|
+| parking (val.) | 4 | 4 / 4 / 0 | 4 / 4 / 0 |
+| Tampere (val.) | 11 | 8 / 8 / 0 | 9 / 9 / 0 |
+| Jiangsu (val.) | 30 | 22 / 21 / 1 | 27 / 27 / 0 |
+| A40 (test) | 26 | 24 / 24 / 0 | 27 / 26 / 1 |
+| Ramsum (test) | 36 | 35 / 35 / 0 | 34 / 34 / 0 |
+| Tioumen (test) | 18 | 15 / 15 / 0 | 16 / 16 / 0 |
+| Lysaker (test) | 50 | 45 / 45 / 0 | 53 / 48 / 5 |
+
+Aucun faux positif isolé (compté sans véhicule) dans ces 7 scènes. Origine des
+véhicules manqués :
+
+| | détecteur | perdu avant la ligne | apparu après la ligne | suivi (changement d'ID) | fusion |
+|---|---|---|---|---|---|
+| `best.pt`, validation (12 manqués) | 4 | 2 | 5 | 0 | 1 |
+| `best.pt`, test (11) | 2 | 4 | 3 | 2 | 0 |
+| 5 classes, validation (5) | 1 | 2 | 0 | 2 | 0 |
+| 5 classes, test (6) | 0 | 4 | 1 | 0 | 1 |
+
+Lecture :
+
+- **Détecteur** : les erreurs dominantes de `best.pt` sont des deux-roues
+  (Jiangsu) et des véhicules détectés trop brièvement pour franchir la ligne
+  (pistes de 3 à 7 images, « perdu avant ») ; le modèle 5 classes en manque
+  beaucoup moins. Mauvaises classes en test : 7 (`best.pt`) contre 4.
+- **Suivi** : 2 changements d'ID réels (Lysaker, `best.pt`) ; les autres
+  « reprises » sont absorbées par la garde (doubles évités).
+- **Ligne** : « apparu après la ligne » = véhicule dont la première détection
+  est déjà au-delà de la ligne (entrée par un bord de l'image ou détection
+  tardive) ; le compteur du membre 2, qui compte le passage prev_y → curr_y,
+  ne peut pas le compter.
+- **Doubles** : `best.pt` compte deux fois le camion articulé de Jiangsu
+  (cabine #323 comptée seule, puis l'ensemble #326 : IoU 0,12–0,17, IoS 0,64–0,82) ;
+  le modèle 5 classes fait 6 doubles en test (Lysaker 5 : bus articulés et
+  boîtes partielles ; A40 1 : camion blanc). Ils n'ont **pas** été corrigés :
+  la validation n'en contient qu'un (le camion articulé), insuffisant pour
+  régler une règle sans risque de retirer des voisins, et ceux du test ne
+  doivent pas servir au réglage.
+- **San Francisco #351** (hors référence) : boîte du haut du SUV #250 (déjà
+  compté), masqué par un cycliste, contenue dans #250 pendant 7 images,
+  absente 6 images, puis reprise en grande boîte (IoU 0,69 avec #250) dont le
+  centroïde passe la ligne à l'image 753.
+
+### 14.3 Corrections appliquées (`src/count_guard.py`, membre 4)
+
+Le compteur du membre 2 (`src/tracking_count.py`) et la détection du membre 1
+(`src/detection.py`, ByteTrack non paramétrable) ne sont **pas modifiés**.
+
+- **R3 « boîte partielle d'un véhicule déjà compté »** : un franchissement est
+  écarté si la boîte recouvre (IoU ≥ 0,5) un véhicule compté **avant
+  l'apparition** de ce nouvel ID et si elle a été contenue à ≥ 90 % dans ce
+  véhicule pendant ≥ 3 images. Effet : retire **seulement SF #351** sur les
+  36 analyses des deux modèles (rejeu + exécution réelle) ; aucun voisin
+  retiré. Ce cas vient d'une vidéo de test : ce n'est **pas** une preuve
+  indépendante, seulement l'absence d'effet indésirable ailleurs.
+- **E1 « entrée tardive »** (la seule règle qui ajoute un comptage) : un ID
+  détecté pour la première fois avec un centroïde **juste après** la ligne
+  (≤ 25 % de la hauteur de sa boîte, boîte chevauchant encore la ligne) est
+  compté s'il s'éloigne ensuite de la ligne (≥ 20 % de sa hauteur en 3 images)
+  et s'il ne reprend pas un véhicule compté (IoU ≥ 0,2 avec un véhicule compté
+  visible ou disparu depuis ≤ 30 images : refus tracé). R1-R3 s'appliquent aussi.
+  **Réglage sur la validation uniquement** (grille 0,1/0,25/0,5 × 0,05/0,1/0,2 ×
+  3/5/8 images) : réglage retenu = le seul qui ajoute un véhicule manqué
+  (Tampere #146) sans ajouter de double ni de faux positif ; les réglages plus
+  larges réduisaient l'erreur absolue en **ajoutant** des doubles, ce qui n'est
+  pas une amélioration.
+- **Traçabilité** : `quality.json` contient `late_entry_counts` et
+  `late_entries_refused` ; l'historique affiche « Comptés par la règle E1 » ;
+  l'explication d'un véhicule indique « compté … par la règle E1 » (et non le
+  compteur du membre 2). Fichiers : `src/count_guard.py`, `src/main.py`,
+  `src/explainability.py`, `src/interface.py` (tous du membre 4).
+
+Contrôle visuel de **chaque** comptage ajouté ou retiré (36 analyses) :
+
+| Modèle | Scène | ID | Règle | Contrôle |
+|---|---|---|---|---|
+| `best.pt` | San Francisco | #351 | R3 (double de #250) | double confirmé à l'image |
+| `best.pt` | Tampere | #146 | E1 | voiture réelle, franchissement de référence f535 x280 |
+| `best.pt` | A40 inversée (séquence contrôlée) | #150 | E1 | voiture sombre réelle, images 481–496 |
+| 5 classes | Ramsum | #147 | E1 | voiture réelle, franchissement de référence f560 x470 |
+| 5 classes | Cuttack | #1002 | E1 | voiture blanche plausible (scène dense non annotée : à valider) |
+
+### 14.4 Résultats avant / après (exécutions réelles, référence de 7 scènes)
+
+| | `best.pt` avant | `best.pt` après | 5 classes avant | 5 classes après |
+|---|---|---|---|---|
+| Validation : appariés / 45 | 33 | **34** | 40 | 40 |
+| Validation : erreur absolue (somme) | 11 | **10** | 5 | 5 |
+| Validation : doubles / faux positifs | 1 / 0 | 1 / 0 | 0 / 0 | 0 / 0 |
+| Test : appariés / 130 | 119 | 119 | 124 | **125** |
+| Test : erreur absolue (somme) | 11 | 11 | 8 | **7** |
+| Test : doubles / faux positifs | 0 / 0 | 0 / 0 | 6 / 0 | 6 / 0 |
+| Test : mauvaise classe | 7 | 7 | 4 | 4 |
+| Total compté, 18 scènes | 224 | 225 | 273 | 275 |
+
+Erreur absolue par vidéo de test, après : `best.pt` A40 2, Ramsum 1,
+Tioumen 3, Lysaker 5 ; 5 classes A40 1, Ramsum 1, Tioumen 2, Lysaker 3.
+Régressions : **aucune** sur les 7 scènes de référence ; sur les 18 scènes,
+tous les autres comptages sont identiques avant/après. Les changements sont
+SF −1 (R3), A40 inversée +1 et Tampere +1 (`best.pt`), Ramsum +1 et Cuttack +1
+(5 classes). La démonstration est inchangée (parking 4, Lysaker 45,
+21 contresens ; A40 inversée : 25 véhicules au lieu de 24).
+
+### 14.5 Comparaison des deux modèles, même protocole
+
+**Séparation des données** (vérifiée dans `data/dataset_v2/provenance.csv`) :
+aucune image des 6 vidéos de test en entraînement ou en validation. **Mais**
+l'entraînement du modèle 5 classes contient 32 images de `car-detection.mp4`
+(parking) et 85 de Jiangsu, et sa validation 11 images de Tampere : sur les
+vidéos de validation du comptage, le modèle 5 classes n'est **pas évalué de
+façon indépendante**. La comparaison des modèles se fait donc sur les vidéos
+de test seulement.
+
+| Test | `best.pt` | `best_5classes_v1.pt` |
+|---|---|---|
+| Images (66) : mAP50 / mAP50-95 | 0,090 / 0,057 | 0,395 / 0,265 |
+| car (590) P / R / AP50 | 0,74 / 0,20 / 0,27 | 0,79 / 0,65 / 0,75 |
+| truck (104) | 0,20 / 0,06 / 0,08 | 0,69 / 0,26 / 0,36 |
+| bus (130) | 0,50 / 0,02 / 0,02 | 0,58 / 0,17 / 0,31 |
+| motorbike (15) | 0,20 / 0,13 / 0,07 | 1,00 / 0,13 / 0,22 |
+| bicycle (7) | — / 0 / 0 (pas de classe) | 0,67 / 0,29 / 0,34 |
+| Comptage, 4 vidéos : appariés / 130 | 119 | 125 |
+| Comptage : erreur absolue (somme) | 11 | 7 |
+| Comptage : doubles | 0 | 6 |
+| Comptage : mauvaise classe | 7 | 4 |
+| Débit (18 scènes, sans vidéo de sortie) | 26,8 img/s (745 s) | 22,1 img/s (902 s) |
+
+- Le grand écart de rappel au niveau des images (0,20 contre 0,65 pour car)
+  se réduit fortement au niveau du comptage (119 contre 125 appariés) : les
+  véhicules lointains, comptés dans la vérité « image », n'atteignent pas la
+  ligne.
+- Le modèle 5 classes compte plus juste et classe mieux, mais fait des doubles
+  sur les véhicules longs (Lysaker, A40) que la garde n'écarte pas. Il reste
+  **expérimental** ; `best.pt` reste le modèle par défaut.
+- **Temps** : les durées varient d'une exécution à l'autre bien plus que l'écart
+  entre modèles (le même modèle 5 classes : Ottawa 55 s puis 138 s ; total
+  810 s puis 902 s). Aucune différence de vitesse n'est démontrée : les deux
+  modèles tournent à environ 22–27 img/s sur la RTX 4060 du poste.
+- **Biais de la vérité « image »** : les boîtes de test viennent de
+  propositions **yolo11n** revues par Claude ; elles avantagent yolo11n et ne
+  sont pas certifiées (§ 13.3, protocole § 4).
+- **Classes trop rares pour conclure** : bicycle (7 objets de test, 207 boîtes
+  d'entraînement, 21 de validation, 1 seul franchissement de référence),
+  motorbike (15 objets de test), bus (38 boîtes de validation ; 2 franchissements
+  de référence). Exemple : un rappel de 2/7 a un intervalle de confiance à 95 %
+  d'environ 0,04–0,71.
+
+### 14.6 Données supplémentaires nécessaires (aucun entraînement lancé)
+
+1. **Validation du comptage indépendante des deux modèles** : au moins 3 vidéos
+   à caméra fixe absentes de `dataset_v2` (≥ 2 min chacune, ≥ 100
+   franchissements au total, dont ≥ 20 deux-roues et ≥ 10 bus/camions, dont
+   des véhicules articulés), annotées deux fois selon le protocole. Elles
+   remplaceraient parking et Jiangsu, présents dans l'entraînement du modèle
+   5 classes.
+2. **Test de détection** : environ 100 objets par classe ; il manque surtout
+   ~90 vélos et ~85 motos. Sources : piste cyclable filmée de face, trafic
+   urbain asiatique à deux-roues, couloir de bus ; 150 à 200 images
+   annotées **de zéro** (sans proposition de modèle).
+3. **Scènes existantes** : annoter Cuttack (30 s au moins) et San Francisco
+   avec une ligne plus haute (y ≈ 500).
+4. **Si un réentraînement est approuvé** : ≥ 1 000 boîtes de vélos et des
+   motos vues par une caméra fixe en hauteur, des bus et camions articulés
+   (pour les doubles) et des deux-roues en bord d'image.
+
+### 14.7 Vérifications
+
+- `python -m pytest -q -W error` : **564 réussis** (544 + 14 dans
+  `tests/test_count_guard.py` : R3, R3 désactivée, voisin apparu avant le
+  parent, petite voiture dans un bus compté, E1 vers le bas et vers le haut,
+  immobile, trop loin, reprise d'ID, retour vers la ligne, deux motos voisines,
+  E1 désactivée, `quality.json`, explication ; + 6 dans
+  `tests/test_diagnostic_comptage.py`).
+- Interface réelle (base temporaire, `best.pt`) : San Francisco, 5 véhicules,
+  historique « ID 351 = ID 250 (R3) », explication « NON compté … écarté comme
+  double de l'ID 250 (R3 …) » ; Tampere, 9 véhicules, historique « Comptés par
+  la règle E1 : ID 146 (image 547) », explication « compté à l'image 547 … par
+  la règle E1 ». Aucune exception Tk ni de fil. Captures :
+  `docs/captures/fiabilite_comptage/`.
+- `git diff --check` propre ; modules des membres 1 à 3 inchangés.
+
+### 14.8 Limites restantes
+
+- Référence de comptage et vérité « image » : propositions de Claude, à
+  valider par des humains (`docs/PROTOCOLE_VALIDATION_HUMAINE.md`).
+- Doubles du modèle 5 classes sur les véhicules longs (6 en test) et du
+  camion articulé de Jiangsu (`best.pt`) : non corrigés faute de cas de
+  validation.
+- Les deux-roues restent la principale source de manqués de `best.pt` ;
+  « perdu avant la ligne » (détecteur intermittent) n'est pas corrigeable dans
+  la couche de comptage sans risque de faux positifs.
+- E1 repose sur peu de cas (5 ajouts sur 36 analyses) ; une piste ajoutée peut
+  être courte et peu confiante (Tampere #146 : 4 images, confiance 0,19–0,40).
+- Feu rouge et contresens : **simulation** ou **séquence contrôlée** ;
+  vitesses : **vitesse estimée**, aucune validation réelle.
+
+### 14.9 Reproduction
+
+```powershell
+cd C:\Projet_Comptage_de_vehicule_avec_yolo\Projet\vehicle-monitoring
+.venv\Scripts\python.exe -m pytest -q -W error
+# exécutions réelles (18 scènes, environ 13 et 15 min)
+$ids = (Get-ChildItem results\validation_finale_24122026 -Directory).Name
+.venv\Scripts\python.exe tools\tester_nouvelles_videos.py $ids --sans-video --dossier results\apres_bestpt_25122026
+.venv\Scripts\python.exe tools\tester_nouvelles_videos.py $ids --sans-video --modele models\best_5classes_v1.pt --dossier results\apres_5classes_25122026
+# diagnostic par vidéo et par classe (JSON détaillé)
+.venv\Scripts\python.exe tools\diagnostic_comptage.py evaluer results\apres_bestpt_25122026 --json results\diag_comptage\eval_bestpt_apres.json
+.venv\Scripts\python.exe tools\diagnostic_comptage.py evaluer results\apres_5classes_25122026 --json results\diag_comptage\eval_5cl_apres.json
+# effet de chaque règle par rejeu (ex. R3 et E1 contre R1+R2)
+.venv\Scripts\python.exe tools\diagnostic_comptage.py rejouer results\validation_finale_24122026 --regles R1,R2,R3,E1 --reference-regles R1,R2
+# balayage de ligne sans marqueurs (annotation humaine)
+.venv\Scripts\python.exe tools\diagnostic_comptage.py balayage nouv_autoroute_e63_tampere
+# métriques image
+.venv\Scripts\python.exe tools\evaluer_modeles.py evaluer models\best.pt models\best_5classes_v1.pt
+```
+
+
+## 15. Audit de fiabilité complet (25/12/2026, non commité)
+
+Détail : `docs/audit_fiabilite_25122026/AUDIT.md`.
+
+Toutes les bases et sorties étaient temporaires. Aucun poids n'a été modifié, aucun réentraînement n'a eu lieu et les modules des membres 1 à 3 sont inchangés.
+
+**Interface réelle.** La fenêtre Tk a été pilotée par script, avec des captures lues ; ce n'est pas une utilisation à la souris. Ont été vérifiés :
+- choix de la vidéo, ligne réglée, pause, reprise, arrêt, nouvelle analyse et fermeture pendant une analyse ;
+- vidéos invalide, vide et sans véhicule, changement de modèle, page Infractions ;
+- les mêmes chiffres dans le panneau, la base, l'historique, le tableau de bord et les exports CSV et PDF.
+
+Aucune exception n'a été relevée.
+
+**Comptage.** La référence a été relevée à l'aveugle par Claude, sans prédictions affichées, sur les 4 vidéos de test (128 passages). Elle reste **provisoire**, faute de validation humaine.
+
+| Modèle | Retrouvés | Manqués | Faux positifs | Doublons | Classe | Sens |
+|---|---|---|---|---|---|---|
+| best.pt | 118 | 10 | 0 | 1 | 7 | 0 |
+| best_5classes_v1.pt | 125 | 3 | 0 | 6 | 4 | 0 |
+
+Ces chiffres sont cohérents avec le § 14 : best.pt 119/130, 5 classes 125/130.
+
+- Les 10 entrées corrigées à Jiangsu sont confirmées sur l'image.
+- Les deux cas de Cuttack restent incertains.
+- Les règles R3 et E1 n'ont fait disparaître aucun vrai véhicule.
+
+**Défauts corrigés.**
+- **D1** : l'assistant signale « Information non enregistrée » pour une question sur la marque, la couleur, la plaque ou le conducteur.
+- **D2** : la règle de comptage est désormais documentée dans le README et le RAG la retrouve (score 0,28 au lieu de 0,067).
+
+Ces corrections ajoutent 9 tests ; **573 tests réussis**.
+
+**Non corrigés.** Les règles ne sont pas réglées sur les vidéos de test.
+- Comptage :
+  - voiture + remorque comptée deux fois (Lysaker 11,3–12,5 s) ;
+  - doubles du modèle 5 classes sur Lysaker ;
+  - boîtes fusionnées ;
+  - voiture masquée par un camion.
+- Alertes : contresens sans alerte quand le suivi est fragmenté (A40 inversée 15,4–16,5 s).
+- RAG : un passage hors sujet est affiché pour une question sans réponse.
+
+## 16. Authentification et vérification finale (29/12/2026, non commité)
+
+### 16.1 Ajouts depuis le § 15
+
+- **26/12/2026** :
+  - RAG : un passage hors sujet n'est plus cité (défaut D3) ;
+  - km/h masqués par défaut ;
+  - colonne `speed_nature` dans les exports CSV ;
+  - explication de la règle de comptage.
+  Détails : `RAPPORT_CORRECTIONS.md` § 20.
+- **29/12/2026** : authentification et deux rôles, à la demande du professeur
+  (`docs/AUTHENTIFICATION.md`, `RAPPORT_CORRECTIONS.md` § 21).
+- **29/12/2026, pendant cette vérification**, deux défauts corrigés :
+  - **Arrêt de Tcl après une reconnexion.** Après une déconnexion puis une
+    reconnexion, la reconstruction de l'index RAG s'arrêtait sur « main thread is
+    not in main loop » puis « Tcl_AsyncDelete ». Cause : le thread de travail
+    détruisait des objets Tk de la fenêtre précédente. Correction : `_Worker.start`
+    libère ces objets dans le thread principal. Test :
+    `tests/test_tk_thread_gc.py::test_worker_rag_libere_les_dechets_tk_dans_le_thread_principal`.
+  - **km/h estimés affichés sur l'A40.** L'interface affichait « 48.2* » sur
+    l'A40, préférence pourtant décochée, parce que la configuration de la scène
+    autorisait les estimations. Désormais, l'interface masque les km/h non
+    validés sauf si l'utilisateur coche la préférence ; le mode console suit
+    toujours la configuration. Test :
+    `tests/test_interface_final.py::test_km_h_non_valides_masques_meme_si_la_scene_les_autorise`.
+
+### 16.2 Vérifications réellement effectuées
+
+| Point | Méthode | Résultat |
+|---|---|---|
+| Comptes de démonstration | vraie page de connexion, vraie base `results/auth.db`, mots de passe lus dans `results/COMPTES_DEMO.txt` | `admin` et `operateur` se connectent ; mauvais mot de passe refusé pour les deux (« Identifiant ou mot de passe incorrect. ») |
+| Fichiers secrets ignorés par Git | `git check-ignore -v`, `git ls-files` | `results/auth.db`, `results/COMPTES_DEMO.txt`, `results/app.log`, `results/traffic_history.db`, `.env` et l'index RAG sont ignorés ; aucun `.db` ni fichier de secrets suivi |
+| Aucun mot de passe ailleurs | recherche des 2 mots de passe dans tout le projet (code, journaux, rapports, résultats ; hors `.venv`, vidéos, jeu de données) et dans l'historique Git (`git log --all -S`) | 0 occurrence hors du fichier de démonstration. Les tests utilisent des mots de passe de TEST, sur des bases temporaires |
+| Index RAG reconstruit | bouton **Construire / mettre à jour l'index**, compte admin, vrai `results/rag_index` (copie de l'ancien index : `results/rag_index_sauvegarde_format1_20261226`) | format 2 ; 143 passages (README 115, docs/RAG.md 13, docs/EXPLICABILITE.md 15) |
+| Opérateur et index | bouton, puis appel direct de `build_index()` | bouton grisé ; « Accès refusé : le rôle Opérateur ne permet pas de reconstruire l'index documentaire. » ; index **non modifié** (date du fichier inchangée), avant et après la reconstruction par l'admin |
+| RAG, deux rôles | 3 questions (admin), 2 questions (opérateur) | « Quelle est la règle du feu rouge ? » → [1] README, section 6 (les deux rôles) ; « Quel est le coût d'installation… » et « Quelle est la capitale de l'Australie ? » → « Sources : aucune » ; « Combien de véhicules ont été comptés ? » → faits lus dans SQLite (analyse n° 1) |
+| YOLO + comptage + alertes (admin) | scène Parking, `best.pt` réel | 377 images, **4 voitures** (2 vers le haut, 2 vers le bas) ; 3 alertes : feu rouge simulé ID 17 à 26,40 s, vitesse indicative ID 7 (16,96 s) et ID 17 (26,72 s) ; vitesses « masquée » |
+| YOLO + contresens (opérateur) | A40 inversée (séquence contrôlée), `best.pt` réel | 735 images, **25 véhicules** (23 voitures, 2 camions), **21 contresens**, 2 vitesses indicatives ; qualité « 14 paire(s), 1 compt. x2 » |
+| Explicabilité | événement feu rouge, événement contresens, véhicule compté | rappel « règles du système, pas le raisonnement interne de YOLO » présent ; « compté à l'image 80 (t = 6.40 s), classe car, sens vers le haut… ligne y = 216 px » |
+| Historique et exports | les deux rôles : CSV véhicules, événements, statistiques et PDF | 4 fichiers par rôle ; `speed_nature` = « estimation NON validee - pas une mesure » sur chaque ligne avec km/h, vide sinon ; PDF de 2 pages |
+| Accès directs (opérateur) | `show_page("settings")`, `choose_config()`, `save_model()`, `build_index()` | 5 « Accès refusé » au total, 5 lignes `access_denied` dans le journal |
+| Stabilité | toute la vérification | 0 exception Tk, 0 exception de thread (après le correctif ci-dessus) |
+| Tests | `.venv\Scripts\python.exe -m pytest -q -W error` | **640 réussis**, 0 échec, 0 ignoré (4 min 23) |
+
+Captures et journal : `docs/captures/verification_finale_29122026/`. L'historique et les
+résultats d'analyse de cette vérification sont dans un dossier temporaire ; la base
+`results/traffic_history.db` n'a pas été modifiée.
+
+Durées : le PC exécutait en même temps les calculs d'une autre session (indexation,
+expérience), d'où 97 s pour le parking et 212 s pour l'A40 inversée, contre 25 s et
+35 s lors des répétitions du 25/12.
+
+### 16.3 Ce qui n'a pas été vérifié
+
+- **LLM local (Ollama)** : installé avec `qwen2.5:1.5b`, mais le serveur n'était pas
+  démarré ; le mode testé est le mode extractif (passages cités).
+- **Parcours à la souris par une personne** : tout a été piloté par script (commandes
+  des widgets de la vraie fenêtre). Il reste à refaire le scénario
+  `docs/DEMO_SOUTENANCE.md` à la main.
+- **Expiration de session après 30 min** : testée avec une horloge simulée
+  (`tests/test_auth.py`), pas en temps réel.
+
+### 16.4 Verdict
+
+**Prêt pour la soutenance, avec réserves.** Toutes les fonctionnalités demandées
+fonctionnent dans la vraie interface : authentification, deux rôles, YOLO,
+comptage, alertes, explicabilité, RAG, historique, exports. Réserves :
+- feu rouge simulé et contresens contrôlé, aucune infraction réelle filmée ;
+- vitesses non calibrées ;
+- référence de comptage à valider par un humain ;
+- limites du détecteur (camion / bus, véhicules collés) ;
+- LLM non testé ;
+- authentification limitée à l'interface graphique.
