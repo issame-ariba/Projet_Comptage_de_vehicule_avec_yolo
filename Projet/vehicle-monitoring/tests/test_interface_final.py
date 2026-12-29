@@ -42,10 +42,11 @@ def test_qualite_lue_depuis_quality_json(tmp_path):
 
 
 def test_preferences_persistees_et_vitesses_estimees():
-    assert app_settings.load()["show_estimated_speeds"] is True          # défaut
-    app_settings.save({"show_estimated_speeds": False, "layers": {"zones": False}, "x": 1})
+    # défaut masqué depuis le 26/12/2026 : pas de km/h tant que la calibration n'est pas validée
+    assert app_settings.load()["show_estimated_speeds"] is False
+    app_settings.save({"show_estimated_speeds": True, "layers": {"zones": False}, "x": 1})
     loaded = app_settings.load()
-    assert loaded["show_estimated_speeds"] is False and loaded["layers"]["zones"] is False
+    assert loaded["show_estimated_speeds"] is True and loaded["layers"]["zones"] is False
     assert "x" not in loaded and loaded["layers"]["boxes"] is True
     cfg = {"calibration": {"image_points": []}, "speed": {"calibration_status": "unverified",
                                                           "show_unverified_kmh": False}}
@@ -185,9 +186,22 @@ def test_navigation_laterale(app):
     assert app._current_page() == "explain"
 
 
-def test_vitesses_estimees_affichees_par_defaut(app):
-    """Défaut de la version finale : calibration non vérifiée -> km/h estimés
-    affichés et marqués (« * »), jamais présentés comme calibrés."""
+def test_vitesses_masquees_par_defaut(app):
+    """Exigence du 26/12/2026 : tant que la calibration n'est pas validée, les km/h
+    sont masqués par défaut (avant : estimations affichées avec « * »)."""
+    app.start_analysis()
+    assert _pump(app, lambda: _done(app))
+    speeds = [v for i in app.vehicle_tree.get_children()
+              for v in app.vehicle_tree.item(i, "values")[4:7] if v != "—"]
+    assert speeds and all(v == "masquée" for v in speeds)
+    assert "non validée" in app.speed_note.get() and "masquées" in app.speed_note.get()
+
+
+def test_vitesses_estimees_affichees_seulement_sur_demande(app):
+    """Option explicite (page Paramètres) : estimations affichées, toujours marquées
+    « * », jamais présentées comme calibrées."""
+    app.settings_page.show_est.set(True)
+    app.settings_page.save_display()
     app.start_analysis()
     assert _pump(app, lambda: _done(app))
     speeds = [v for i in app.vehicle_tree.get_children()
@@ -282,7 +296,7 @@ def test_tableau_de_bord_kpis(app):
     app.show_page("dashboard")
     assert app.dash_counted[0].get() == "2"
     assert app.dash_alerts[0].get() != "—"
-    assert app.dash_speed_mean[0].get().startswith("~")          # estimation marquée
+    assert app.dash_speed_mean[0].get() == "masquée"             # calibration non validée
     assert len(app.recent_tree.get_children()) == 1
 
 
@@ -333,3 +347,18 @@ def test_tableau_des_vehicules_reste_visible_avec_les_notes_de_vitesse(app):
     assert len(notes) == 2                                  # note vitesse + ligne limite
     used = sum(w.winfo_reqheight() for w in notes) + 8      # + marge intérieure
     assert 259 - used >= 120, used
+
+
+def test_km_h_non_valides_masques_meme_si_la_scene_les_autorise():
+    """Vérification finale du 29/12/2026 : sur l'A40 (show_unverified_kmh = true dans la
+    configuration de la scène), l'interface affichait « 48.2* » alors que la préférence
+    était décochée. Exigence : masqués tant que la calibration n'est pas validée, sauf
+    choix explicite de l'utilisateur."""
+    scene = {"calibration": {"image_points": []},
+             "speed": {"calibration_status": "unverified", "show_unverified_kmh": True}}
+    assert app_settings.session_config(scene, {"show_estimated_speeds": False})["speed"]["show_unverified_kmh"] is False
+    assert app_settings.session_config(scene, {"show_estimated_speeds": True})["speed"]["show_unverified_kmh"] is True
+    assert scene["speed"]["show_unverified_kmh"] is True                     # fichier de la scène inchangé
+    verified = {"calibration": {"image_points": []},
+                "speed": {"calibration_status": "verified", "show_unverified_kmh": True}}
+    assert app_settings.session_config(verified, {"show_estimated_speeds": False}) == verified

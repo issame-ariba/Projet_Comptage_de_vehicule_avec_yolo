@@ -557,6 +557,10 @@ class AnalysisSession:
             self.quality = {**duplicates.report(tracker.counted_ids),
                             # franchissements NON comptés car doubles d'un véhicule déjà compté
                             "suppressed_double_counts": tracker.guard.report(),
+                            # comptages AJOUTÉS par la règle E1 (entrée tardive juste après la ligne)
+                            "late_entry_counts": {str(k): v for k, v in tracker.late_entries.items()},
+                            "late_entries_refused": {str(k): v for k, v in
+                                                     tracker.late_entries_refused.items()},
                             "wrong_way_duplicates_suppressed":
                                 {str(k): v for k, v in (wrong_way.duplicates if wrong_way else {}).items()},
                             "video_fps": info["fps"], "frames_processed": processed,

@@ -1,0 +1,67 @@
+[operateur] mauvais mot de passe : Identifiant ou mot de passe incorrect.
+
+===== [operateur] connecté : Opérateur (démonstration) (Opérateur) =====
+[operateur] menu : ['dashboard', 'supervision', 'events', 'history', 'assistant', 'explain']
+[operateur] bouton index grisé : True | état : Index du 2026-12-29 12:13:22 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document ré
+[operateur] reconstruction appelée : index modifié = False | messages : ["Accès refusé : le rôle Opérateur ne permet pas de reconstruire l'index documentaire."] | état : Index du 2026-12-29 12:13:22 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document réglementaire indexé.
+  Q (opérateur, avant reconstruction): Quelle est la règle du feu rouge ?
+    -> "Documentation indexée (RAG)\n\nMode recherche documentaire (aucun modèle de langage) : voici les passages les plus pertinents. Aucune réponse n'est rédigée automatiquement ; lisez les passages et leurs sources.\n\n[1] (Technique — README.md, section « 6. Règles d'"
+    sources : ["[1] (Technique — README.md, section « 6. Règles d'infraction (section 7 du cahier) »)", "[2] (Technique — docs/RAG.md, section « Questions sur les résultats d'une analyse (ajout du 24/12/2026) »)", '[3] (Technique — docs/EXPLICABILITE.md, section « Alertes »)'] | « Sources : aucune » : False
+[admin] mauvais mot de passe : Identifiant ou mot de passe incorrect.
+
+===== [admin] connecté : Administrateur (démonstration) (Administrateur) =====
+[admin] menu : ['dashboard', 'supervision', 'events', 'history', 'assistant', 'explain', 'settings', 'users']
+[admin] bouton index grisé : False | état : Index du 2026-12-29 12:13:22 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document ré
+[admin] reconstruction appelée : index modifié = True | messages : [] | état : Index du 2026-12-29 12:45:18 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document réglementaire indexé.
+  index : format 2, 143 passages, [('README.md', 115), ('docs/RAG.md', 13), ('docs/EXPLICABILITE.md', 15)]
+  Q (admin, documentée): Quelle est la règle du feu rouge ?
+    -> "Documentation indexée (RAG)\n\nMode recherche documentaire (aucun modèle de langage) : voici les passages les plus pertinents. Aucune réponse n'est rédigée automatiquement ; lisez les passages et leurs sources.\n\n[1] (Technique — README.md, section « 6. Règles d'"
+    sources : ["[1] (Technique — README.md, section « 6. Règles d'infraction (section 7 du cahier) »)", "[2] (Technique — docs/RAG.md, section « Questions sur les résultats d'une analyse (ajout du 24/12/2026) »)", '[3] (Technique — docs/EXPLICABILITE.md, section « Alertes »)'] | « Sources : aucune » : False
+  Q (admin, sans réponse dans les sources): Quel est le coût d'installation du système sur cent carrefours ?
+    -> "Documentation indexée (RAG)\n\nJe n'ai pas trouvé d'information suffisante dans les documents indexés pour répondre à cette question.\n\nSources : aucune (aucun passage suffisamment pertinent)."
+    sources : aucune | « Sources : aucune » : True
+  Q (admin, hors sujet): Quelle est la capitale de l'Australie ?
+    -> "Documentation indexée (RAG)\n\nJe n'ai pas trouvé d'information suffisante dans les documents indexés pour répondre à cette question.\n\nSources : aucune (aucun passage suffisamment pertinent)."
+    sources : aucune | « Sources : aucune » : True
+  lancement parking_demo : mode analysis | statut Analyse en cours… (chargement du modèle) — car-detection.mp4 avec config.demo.json | messages []
+  analyse parking_demo n° 1 : completed en 97 s, modèle best.pt | comptés 4 {'car': 4} {'up': 2, 'down': 2} | écran 4 | alertes écran 3
+  événements : {'speeding_indicative': 2, 'red_light': 1} ; premiers : [('speeding_indicative', 16.96, 7), ('red_light', 26.4, 17), ('speeding_indicative', 26.72, 17)]
+  vitesses à l'écran : [('masquée', 15)] | note : Calibration non validée : vitesses en km/h masquées (estimations non fiables, co
+  explication événement red_light n° 2 : "Passage potentiel au feu rouge — véhicule ID 17\n===============================================\n\nInformations observées :\n  • Analyse : n° 1 — car-detection.mp4  [analyses]\n  • Moment : image 330, t = 26.40 s  [events]\n  • Véhicule (ID de suivi) : 17  [ByteTrack]\n  • Catégorie : car  [YOLO best.pt]\n  • Confiance YOLO à cette image : 0.937  [tracks.csv]\n  • Boîte englobante à cette image : (33, 10) → (413, 303) px  [tracks.csv]\n\nValeurs calculées :\n  • Type d'événement : Feu rouge (potentiel)  [e"
+    rappel « règles du système » présent : True
+  explication véhicule 1 : "  • Comptage : compté à l'image 80 (t = 6.40 s), classe car, sens vers le haut de l'image : règle « le centre de la boîte franchit la ligne de comptage y = 216 px »  [VehicleTrackerCounter (membre 2)]"
+  Q (admin, résultats de l'analyse): Combien de véhicules ont été comptés ?
+    -> '1. FAITS — données enregistrées par le système (SQLite, tracks.csv)\n\nAnalyse n° 1 — car-detection.mp4\n================================\n\nInformations observées :\n  • Statut : terminée  [historique SQLite (analyses)]\n  • Images traitées : 377 / 377  [historique '
+    sources : aucune | « Sources : aucune » : False
+  historique : ('1', '2026-12-29 12:45:32', 'car-detection.mp4', 'terminée', '377', '4', 'schedule', 'unverified', '3', '0 paire(s)')
+  exports (admin) : [('evenements.csv', 1830), ('rapport_analyse_1.pdf', 58797), ('statistiques_analyse_1.csv', 821), ('vehicules_analyse_1.csv', 724)]
+    evenements.csv : 3 lignes, speed_nature {'estimation NON validee - pas une mesure': 3}
+    rapport_analyse_1.pdf : 2 pages ; lignes vitesse : ['Vitesse indicative', 'Alertes : Vitesse indicative (calibration non validée) 2, Feu rouge (potentiel) 1', '1 16.96 Vitesse indicative 7 car masquée Estimation à vérifier']
+    vehicules_analyse_1.csv : 6 lignes, speed_nature {'estimation NON validee - pas une mesure': 5, '': 1}
+
+===== [operateur] connecté : Opérateur (démonstration) (Opérateur) =====
+[operateur] menu : ['dashboard', 'supervision', 'events', 'history', 'assistant', 'explain']
+  Q (opérateur, documentée): Quelle est la règle du feu rouge ?
+    -> "Documentation indexée (RAG)\n\nMode recherche documentaire (aucun modèle de langage) : voici les passages les plus pertinents. Aucune réponse n'est rédigée automatiquement ; lisez les passages et leurs sources.\n\n[1] (Technique — README.md, section « 6. Règles d'"
+    sources : ["[1] (Technique — README.md, section « 6. Règles d'infraction (section 7 du cahier) »)", "[2] (Technique — docs/RAG.md, section « Questions sur les résultats d'une analyse (ajout du 24/12/2026) »)", '[3] (Technique — docs/EXPLICABILITE.md, section « Alertes »)'] | « Sources : aucune » : False
+  Q (opérateur, hors sujet): Quelle est la capitale de l'Australie ?
+    -> "Documentation indexée (RAG)\n\nJe n'ai pas trouvé d'information suffisante dans les documents indexés pour répondre à cette question.\n\nSources : aucune (aucun passage suffisamment pertinent)."
+    sources : aucune | « Sources : aucune » : True
+  lancement autoroute_a40_inverse : mode analysis | statut Analyse en cours… (chargement du modèle) — autoroute_a40_dortmund_inverse.mp4 avec autoroute_a40.json | messages []
+  analyse autoroute_a40_inverse n° 2 : completed en 212 s, modèle best.pt | comptés 25 {'car': 23, 'truck': 2} {'up': 18, 'down': 7} | écran 25 | alertes écran 23
+  événements : {'wrong_way': 21, 'speeding_indicative': 2} ; premiers : [('wrong_way', 0.4, 1), ('wrong_way', 1.2, 5), ('wrong_way', 2.57, 21), ('wrong_way', 3.67, 49), ('speeding_indicative', 5.03, 21)]
+  vitesses à l'écran : [('48.2*', 4), ('55.1*', 3)] | note : Calibration NON vérifiée : valeurs marquées * (et « ~ … est. » sur la vidéo) = e
+  explication événement wrong_way n° 4 : "Circulation potentielle à contresens — véhicule ID 1\n====================================================\n\nInformations observées :\n  • Analyse : n° 2 — autoroute_a40_dortmund_inverse.mp4  [analyses]\n  • Moment : image 12, t = 0.40 s  [events]\n  • Véhicule (ID de suivi) : 1  [ByteTrack]\n  • Catégorie : car  [YOLO best.pt]\n  • Confiance YOLO à cette image : 0.846  [tracks.csv]\n  • Boîte englobante à cette image : (335, 592) → (429, 658) px  [tracks.csv]\n\nValeurs calculées :\n  • Type d'événement :"
+    rappel « règles du système » présent : True
+  explication véhicule 1 : "  • Comptage : compté à l'image 27 (t = 0.90 s), classe car, sens vers le haut de l'image : règle « le centre de la boîte franchit la ligne de comptage y = 600 px »  [VehicleTrackerCounter (membre 2)]"
+  historique : ('2', '2026-12-29 12:47:37', 'autoroute_a40_dortmund_inverse.mp4', 'terminée', '735', '25', 'off', 'unverified', '23', '14 paire(s), 1 compt. x2')
+  exports (operateur) : [('evenements.csv', 17431), ('rapport_analyse_2.pdf', 65086), ('statistiques_analyse_2.csv', 916), ('vehicules_analyse_2.csv', 5045)]
+    evenements.csv : 23 lignes, speed_nature {'': 19, 'estimation NON validee - pas une mesure': 4}
+    rapport_analyse_2.pdf : 2 pages ; lignes vitesse : ['Vitesse indicative', 'Alertes : Contresens (potentiel) 21, Vitesse indicative (calibration non validée) 2', 'Vitesses (médiane par véhicule, 29 véhicules) : moyenne 52.8* km/h, max 140.6* km/h  (* = estimation,']
+    vehicules_analyse_2.csv : 70 lignes, speed_nature {'estimation NON validee - pas une mesure': 29, '': 41}
+[operateur] accès directs : ['Accès refusé : le rôle Opérateur ne permet pas de modifier les paramètres (affichage, modè', 'Accès refusé : le rôle Opérateur ne permet pas de charger un fichier de configuration.', 'Accès refusé : le rôle Opérateur ne permet pas de modifier les paramètres (affichage, modè'] | page : events
+[operateur] bouton index grisé : True | état : Index du 2026-12-29 12:45:18 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document ré
+[operateur] reconstruction appelée : index modifié = False | messages : ["Accès refusé : le rôle Opérateur ne permet pas de reconstruire l'index documentaire."] | état : Index du 2026-12-29 12:45:18 : 143 passages (technique 143, réglementaire 0, pédagogique 0). Aucun document réglementaire indexé.
+
+journal d'authentification de cette vérification : Counter({('operateur', 'access_denied'): 5, ('operateur', 'login'): 2, ('operateur', 'logout'): 2, ('operateur', 'login_failed'): 1, ('admin', 'login_failed'): 1, ('admin', 'login'): 1, ('admin', 'logout'): 1})
+exceptions Tk : aucune | threads : aucune

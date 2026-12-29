@@ -154,3 +154,160 @@ def test_explication_d_un_franchissement_ecarte():
     assert "écarté comme double de l'ID 436" in text
     assert "ligne de comptage non franchie" not in text
     assert "ligne de comptage non franchie" in xai.track_summary(rows).render()
+
+
+# ---------------------------------------------------------------- R3 (25/12/2026)
+def _sf351_frames(fragment_start=10):
+    """Géométrie de San Francisco #250/#351 (échelle réduite, ligne à 300) :
+    le parent #250 franchit vers l'image 7 ; une boîte du HAUT de #250 (#351)
+    apparaît contenue dans #250, disparaît 6 images, puis revient en grande
+    boîte (IoU ~0,85 avec #250) dont le centroïde passe la ligne."""
+    frames = []
+    for f in range(30):
+        dets = [det(250, moving((100, 150, 500, 400), 4 * f))]          # centroïde 275 + 4f
+        if fragment_start <= f <= fragment_start + 6:
+            dets.append(det(351, moving((150, 160, 450, 220), 4 * f)))   # contenu dans #250
+        elif f >= fragment_start + 13:
+            dets.append(det(351, moving((120, 140, 520, 380), 4 * f)))   # grande boîte
+        frames.append(dets)
+    return frames
+
+
+def test_r3_boite_partielle_reprise_apres_comptage_du_parent_ecartee():
+    plain, guarded = run(_sf351_frames())
+    assert plain.total_count == 2                      # le compteur seul compte #351
+    assert guarded.counted_ids == {250}
+    reason = guarded.guard.report()["351"]
+    assert reason["rule"].startswith("R3") and reason["duplicate_of"] == 250
+    assert reason["nested_frames"] >= 3
+
+
+def test_r3_desactivee_redonne_le_comportement_precedent():
+    from src.count_guard import DuplicateCountGuard
+    g = GuardedTrackerCounter(line_y=LINE, guard=DuplicateCountGuard(("R1", "R2")))
+    for dets in _sf351_frames():
+        g.update([dict(d) for d in dets])
+    assert g.counted_ids == {250, 351}
+
+
+def test_r3_ne_retire_pas_un_vehicule_apparu_avant_le_comptage_du_parent():
+    # même géométrie, mais la seconde boîte existe AVANT le comptage de #250
+    # (image 7) : R3 ne s'applique pas ; la grande boîte a une IoU < PAIR_IOU
+    # avec #250, donc R2 non plus : le véhicule reste compté.
+    frames = []
+    for f in range(30):
+        dets = [det(250, moving((100, 150, 500, 400), 4 * f))]
+        if 2 <= f <= 8:
+            dets.append(det(351, moving((150, 160, 450, 220), 4 * f)))
+        elif f >= 15:
+            dets.append(det(351, moving((250, 160, 650, 390), 4 * f)))   # IoU ~0,5
+        frames.append(dets)
+    plain, guarded = run(frames)
+    assert guarded.counted_ids == plain.counted_ids == {250, 351}
+
+
+def test_r3_petite_voiture_contenue_dans_un_bus_deja_compte_reste_comptee():
+    # voiture entièrement dans la boîte d'un bus compté, apparue APRÈS son
+    # comptage : contenue (IoS = 1) mais IoU ~0,07 avec le bus : comptée.
+    frames = []
+    for f in range(30):
+        dets = [det(1, moving((100, 60, 500, 330), 8 * f), "bus")]      # compté vers l'image 14
+        if f >= 16:
+            dets.append(det(2, moving((220, 90, 320, 160), 8 * f)))     # franchit vers l'image 22
+        frames.append(dets)
+    plain, guarded = run(frames)
+    assert guarded.counted_ids == plain.counted_ids == {1, 2}
+    assert guarded.guard.report() == {}
+
+
+# ---------------------------------------------------------------- E1 (25/12/2026)
+def test_e1_vehicule_detecte_juste_apres_la_ligne_est_compte():
+    # centroïde à 305 (ligne 300) dès la 1re détection, boîte de 60 px, puis s'éloigne
+    frames = [[det(7, moving((100, 275, 180, 335), 10 * f), "motorbike")] for f in range(8)]
+    plain, guarded = run(frames)
+    assert plain.total_count == 0                      # le compteur seul ne le voit jamais franchir
+    assert guarded.counted_ids == {7}
+    assert guarded.counts_by_direction["down"] == 1
+    assert guarded.counts_by_class == {"motorbike": 1}
+    info = guarded.late_entries[7]
+    assert info["rule"].startswith("E1") and info["first_offset_px"] == 5.0
+
+
+def test_e1_meme_cas_vers_le_haut():
+    frames = [[det(8, moving((100, 265, 180, 325), -10 * f))] for f in range(8)]   # centroïde 295
+    _plain, guarded = run(frames)
+    assert guarded.counted_ids == {8} and guarded.counts_by_direction["up"] == 1
+
+
+def test_e1_vehicule_immobile_apres_la_ligne_non_compte():
+    frames = [[det(9, (100, 275, 180, 335))] for _ in range(20)]
+    _plain, guarded = run(frames)
+    assert guarded.total_count == 0 and guarded.late_entries == {}
+
+
+def test_e1_vehicule_trop_loin_apres_la_ligne_non_compte():
+    # centroïde à 330 pour une boîte de 60 px : 50 % de sa hauteur après la ligne
+    frames = [[det(10, moving((100, 300, 180, 360), 10 * f))] for f in range(8)]
+    _plain, guarded = run(frames)
+    assert guarded.total_count == 0
+
+
+def test_e1_reprise_d_id_apres_comptage_non_comptee():
+    # #1 franchit (compté) puis disparaît ; ByteTrack le reprend sous #2 juste
+    # après la ligne : pas de second comptage.
+    frames = []
+    for f in range(16):
+        box = moving((100, 230, 180, 290), 8 * f)                        # centroïde 260 + 8f
+        frames.append([det(1 if f <= 5 else 2, box)])
+    plain, guarded = run(frames)
+    assert plain.total_count == 1
+    assert guarded.counted_ids == {1}
+    assert guarded.late_entries_refused[2]["other"] == 1
+
+
+def test_e1_vehicule_qui_revient_vers_la_ligne_compte_une_seule_fois():
+    # détecté juste après la ligne mais roulant VERS elle : franchissement normal
+    frames = [[det(11, moving((100, 275, 180, 335), -6 * f))] for f in range(10)]
+    plain, guarded = run(frames)
+    assert plain.total_count == guarded.total_count == 1
+    assert guarded.late_entries == {}
+
+
+def test_e1_deux_vehicules_voisins_detectes_apres_la_ligne_comptes():
+    # deux motos côte à côte détectées juste après la ligne : deux véhicules
+    frames = [[det(21, moving((100, 275, 140, 335), 10 * f), "motorbike"),
+               det(22, moving((150, 276, 190, 336), 10 * f), "motorbike")] for f in range(8)]
+    _plain, guarded = run(frames)
+    assert guarded.counted_ids == {21, 22}
+
+
+def test_e1_regles_r1_r2_r3_seules_sans_ajout():
+    from src.count_guard import DuplicateCountGuard
+    g = GuardedTrackerCounter(line_y=LINE, guard=DuplicateCountGuard(("R1", "R2", "R3")))
+    for f in range(8):
+        g.update([det(7, moving((100, 275, 180, 335), 10 * f))])
+    assert g.total_count == 0
+
+
+def test_analyse_enregistre_les_entrees_tardives(tmp_path):
+    from src.main import AnalysisSession
+    from tests.synthetic import FakeDetector, make_video, scene_config
+    cfg = scene_config(tmp_path)
+    session = AnalysisSession(make_video(tmp_path / "scene.mp4"), cfg, detector=FakeDetector(),
+                              db_path=tmp_path / "h.db", output_dir=tmp_path / "out")
+    result = session.run()
+    quality = json.loads((tmp_path / "out" / f"analysis_{result['analysis_id']:04d}" /
+                          "quality.json").read_text(encoding="utf-8"))
+    assert quality["late_entry_counts"] == {} and quality["late_entries_refused"] == {}
+
+
+def test_explication_d_un_comptage_par_e1():
+    from src import explainability as xai
+    rows = [{"track_id": 7, "frame": f, "time_s": f / 25, "class": "motorbike", "confidence": 0.6,
+             "bbox": [100, 275 + 10 * f, 180, 335 + 10 * f], "direction": "down", "speed_kmh": None,
+             "counted": int(f == 3)} for f in range(6)]
+    info = {"frame": 3, "rule": "E1 entrée tardive juste après la ligne", "first_frame": 0,
+            "first_offset_px": 5.0, "moved_px": 30.0, "kind": "E1"}
+    text = xai.track_summary(rows, suppressed=info).render()
+    assert "règle E1" in text and "compté à l'image 3" in text
+    assert "VehicleTrackerCounter (membre 2)" not in text.split("Comptage")[1].split("\n")[0]

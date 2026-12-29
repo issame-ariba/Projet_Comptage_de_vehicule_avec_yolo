@@ -143,3 +143,35 @@ def test_changement_de_classe_signale_comme_incertitude():
     text = xai.track_summary(rows, "masked", CAL).render()
     assert "car : 3, motorbike : 1" in text and "le modèle hésite" in text
     assert xai.MODEL_CLASSES_LIMIT in text
+
+
+# --- Audit du 25/12/2026 : attribut demandé mais non enregistré (défaut D1) ---
+# Avant correction, « Quelle est la marque de la voiture rouge comptée en premier ? »
+# recevait les chiffres de l'analyse avec « Réponse tirée des données réelles »,
+# sans dire que la marque n'est pas enregistrée (docs/audit_fiabilite_25122026).
+
+@pytest.mark.parametrize("question, attribute", [
+    ("Quelle est la marque de la voiture rouge comptée en premier ?", "la marque"),
+    ("Quelle est la plaque d'immatriculation du véhicule 1 ?", "la plaque d'immatriculation"),
+    ("De quelle couleur est le camion ?", "la couleur"),
+    ("Qui était le conducteur du véhicule ID 2 ?", "le conducteur"),
+])
+def test_attribut_non_enregistre_signale(setup, question, attribute):
+    db, index, _ = setup
+    reply = assistant.ask(question, db, index)
+    text = reply.render()
+    assert text.startswith("Information non enregistrée")
+    assert attribute in reply.unrecorded_note
+    assert "Aucune réponse n'est donnée sur ce point" in text
+
+
+@pytest.mark.parametrize("question", [
+    "Combien de véhicules ont été comptés ?",
+    "Quelle est la règle du feu rouge ?",          # « rouge » seul ne déclenche rien
+    "Quelles catégories ont été détectées ?",
+])
+def test_pas_de_mention_pour_une_question_ordinaire(setup, question):
+    db, index, _ = setup
+    reply = assistant.ask(question, db, index)
+    assert reply.unrecorded_note == ""
+    assert "Information non enregistrée" not in reply.render()

@@ -1737,3 +1737,202 @@ Ajustements, sans affaiblissement :
   de 2 s, seuil de 1 s).
 
 Aucun test supprimé, aucun `skip` ni `xfail`.
+
+## 18. Fiabilité du comptage : diagnostic, règles R3 et E1 (25/12/2026, non commité)
+
+*Ajout du 25/12/2026 ; détail et chiffres : `RAPPORT_FINAL_PROJET.md`, § 14.*
+
+| Problème constaté | Correction | Vérification |
+|---|---|---|
+| San Francisco #351 compté deux fois : boîte partielle du SUV #250 déjà compté, reprise en grande boîte (R2 inopérante, recouvrement trop tardif) | règle **R3** dans `src/count_guard.py` (boîte contenue ≥ 3 images dans un véhicule compté avant son apparition, puis IoU ≥ 0,5 au franchissement) | rejeu + exécution réelle des 36 analyses : seul #351 retiré ; tests `test_r3_*` |
+| Véhicule détecté pour la première fois juste après la ligne jamais compté (le compteur du membre 2 compte le passage prev_y → curr_y) | règle **E1** « entrée tardive », réglée sur les vidéos de validation seulement ; refus si reprise d'un véhicule compté | 5 ajouts sur 36 analyses, tous contrôlés à l'image ; aucun double ajouté ; tests `test_e1_*` |
+| Comptage ajouté par E1 attribué au compteur du membre 2 dans l'explication | `quality.json` : `late_entry_counts`, `late_entries_refused` ; explication et historique indiquent la règle E1 (`src/explainability.py`, `src/interface.py`, `src/main.py`) | interface réelle (captures `docs/captures/fiabilite_comptage/`) ; `test_explication_d_un_comptage_par_e1` |
+| Pas de mesure des erreurs par origine | `tools/diagnostic_comptage.py` (balayage de ligne, référence, évaluation par origine : détecteur, perdu avant la ligne, apparu après, suivi, fusion, garde ; rejeu des règles) | `tests/test_diagnostic_comptage.py` |
+
+Non corrigé, faute de cas de validation : doubles sur véhicules longs du modèle
+5 classes (6 en test) et camion articulé de Jiangsu (`best.pt`). Modules des
+membres 1 à 3 inchangés. Tests : 564 réussis.
+
+
+## 19. Audit de fiabilité complet (25/12/2026, non commité)
+
+Détail : `docs/audit_fiabilite_25122026/AUDIT.md` ; chiffres : `RAPPORT_FINAL_PROJET.md`, § 15.
+
+| Défaut reproduit | Exemple avant correction | Correction | Vérification |
+|---|---|---|---|
+| D1 — question sur la marque, la couleur, la plaque ou le conducteur : faits génériques, sans dire que l'information n'est pas enregistrée | `docs/audit_fiabilite_25122026/avant_correction/reponses_assistant_avant.txt` | `src/assistant.py` : `unrecorded_attributes`, mention en tête de `AssistantReply.render()` | `tests/test_assistant_analyse.py` (7 cas) ; interface réelle (`images/apres_run3_a08_rag_q3.jpg`) |
+| D2 — règle de comptage introuvable par le RAG (« Sources : aucune ») | `images/avant_run1_a08_rag_q1.jpg` | `README.md` : paragraphe « Règle de comptage » | `tests/test_rag_documentation.py` (index temporaire construit à partir du vrai README) ; interface réelle |
+
+Les mêmes scènes ont été relancées dans l'interface après correction : chiffres identiques.
+
+Contrôles : `pytest -q -W error` donne 573 tests réussis et `git diff --check` est propre. Modules des membres 1 à 3 inchangés.
+
+L'index RAG du projet n'a pas été reconstruit : utiliser le bouton « Construire / mettre à jour l'index ».
+
+Non corrigés, faute de données de validation (pas de réglage sur le test) :
+- voiture + remorque comptée deux fois ;
+- doubles du modèle 5 classes sur Lysaker ;
+- boîtes fusionnées ;
+- contresens fragmenté ;
+- D3 (passage RAG hors sujet).
+
+## 20. Finalisation du 26/12/2026 : RAG hors sujet, vitesses masquées, exports, explicabilité (non commité)
+
+- **RAG, défaut D3** : en recherche TF-IDF, un passage n'est retenu que s'il partage au moins
+  2 termes racinisés avec la question (`MIN_SHARED_TERMS`) ; racinisation « -ion » ajoutée
+  (`INDEX_FORMAT = 2`). Avant : 8 questions hors sujet sur 10 recevaient des passages ;
+  après : 0 sur 10, et les 17 questions documentées en reçoivent toutes
+  (`tests/test_rag_pertinence.py`). Un index de format 1 est refusé (« reconstruisez-le ») ;
+  l'index du projet n'a **pas** encore été reconstruit. Une copie est faite dans
+  `results/rag_index_sauvegarde_format1_20261226`.
+- **Vitesses** : la préférence « Afficher les vitesses estimées » est désactivée par défaut
+  (`src/app_settings.py`). Trois tests de `tests/test_interface_final.py` vérifiaient l'ancien
+  défaut ; ils ont été adaptés à la nouvelle exigence (masquées par défaut, « * » seulement
+  sur demande).
+- **Exports CSV** : nouvelle colonne `speed_nature` (avant `calibration_status`) : « mesure
+  (calibration verifiee) », « estimation NON validee - pas une mesure », ou vide sans vitesse.
+- **Explicabilité** : un véhicule compté est expliqué par sa classe, son sens et la règle
+  (« le centre de la boîte franchit la ligne y = N px ») ; chaque explication rappelle qu'elle
+  décrit des règles du système et non le raisonnement interne de YOLO.
+- **Non fait** (travail interrompu à la demande) : reconstruction de l'index RAG, parcours
+  complet de l'interface (seul le parking a été parcouru), test du LLM Ollama (installé avec
+  `qwen2.5:1.5b`, serveur non démarré).
+
+## 21. Authentification et rôles (29/12/2026, non commité)
+
+Demande du professeur : page de connexion, deux rôles, gestion des comptes.
+
+- **Nouveaux fichiers** :
+  - `src/auth.py` : stockage SQLite `results/auth.db`, hash Argon2id, sessions, permissions,
+    gestion des comptes, comptes de démo ;
+  - `src/ui_login.py` : page de connexion ;
+  - `src/ui_users.py` : page Utilisateurs ;
+  - `tools/comptes_demo.py` : création et réinitialisation des comptes de démo ;
+  - `docs/AUTHENTIFICATION.md`, `tests/test_auth.py`, `tests/test_auth_interface.py`.
+- **Fichiers modifiés** :
+  - `src/interface.py` : session, menu selon le rôle, contrôle `require` avant chaque action
+    sensible, déconnexion, expiration, `launch()` connexion → application → retour à la
+    connexion ;
+  - `src/interface_xai.py`, `src/ui_settings.py` : contrôles d'accès ;
+  - `src/ui_theme.py` : 3 icônes ;
+  - `tests/conftest.py` : base des comptes isolée pendant les tests ;
+  - `requirements*.txt` : `argon2-cffi` installé dans le `.venv`.
+- **Modules des membres 1 à 3** : non modifiés.
+- **Compatibilité** : sans session (construction directe de `TrafficApp`, comme dans les tests
+  existants), l'application garde tous les droits. Les outils en ligne de commande ne demandent
+  pas de mot de passe. Ces deux limites sont documentées dans `docs/AUTHENTIFICATION.md` § 6.
+- **Mots de passe de démo** : aléatoires, écrits seulement dans `results/COMPTES_DEMO.txt`
+  (ignoré par Git) ; ni dans le code, ni en clair dans la base.
+
+- **Tests** (29/12/2026) : `.venv\Scripts\python.exe -m pytest -q -W error` → **638 réussis**,
+  0 échec, 0 ignoré (5 min 53). Dont 23 dans `tests/test_auth.py` et 10 dans
+  `tests/test_auth_interface.py`, qui utilisent la vraie fenêtre Tk, masquée.
+- **Parcours réel** : script qui pilote les vraies fenêtres (connexion, puis application), sur
+  une copie de `results/auth.db` et un historique temporaire. Résultats :
+  - mauvais mot de passe : refusé ;
+  - opérateur : 6 pages au menu, accès directs refusés (3 messages « Accès refusé »),
+    analyse du parking menée à terme (4 véhicules), déconnexion ;
+  - administrateur : 8 pages, compte créé puis désactivé, refus de se désactiver soi-même ;
+  - compte désactivé : connexion refusée.
+
+## 22. Vérification finale après l'authentification (29/12/2026, non commité)
+
+Résultats détaillés : `RAPPORT_FINAL_PROJET.md` § 16 ; captures et journal :
+`docs/captures/verification_finale_29122026/`.
+
+- **Corrigés pendant la vérification** :
+  - arrêt de Tcl (« main thread is not in main loop », puis « Tcl_AsyncDelete ») à la
+    reconstruction de l'index RAG après une déconnexion puis une reconnexion : `gc.collect()`
+    dans le thread principal avant le thread de travail (`src/interface_xai.py`), plus un
+    test ;
+  - km/h estimés affichés sur l'A40 alors que la préférence était décochée :
+    `app_settings.session_config` les masque dans l'interface tant que la calibration n'est
+    pas validée, sauf préférence cochée ; plus un test.
+- **Test adapté à cette exigence** :
+  `tests/test_interface.py::test_km_h_affiches_marques_selon_la_calibration[speed0-True]`
+  activait le mode « estimations affichées » par la seule configuration. Il coche
+  maintenant la préférence ; ses assertions sont inchangées.
+- **Non modifié** : le message « Index documentaire non construit » s'affiche aussi pour
+  un index à reconstruire. Le texte est imprécis, mais un test existant le vérifie et la
+  conséquence est mineure.
+- **Fichiers de démonstration** : `docs/DEMO_SOUTENANCE.md` réécrit pour 7 minutes avec les
+  deux comptes ; `docs/QUESTIONS_PROFESSEUR.md` complété (authentification, chiffres
+  observés).
+- **Tests** : 640 réussis, 0 échec, 0 ignoré (`-W error`, 4 min 23).
+
+## 23. Refonte de la page de connexion et de la gestion des utilisateurs (29/12/2026, non commité)
+
+Détails : `docs/AUTHENTIFICATION.md` § 7 ; captures :
+`docs/captures/refonte_auth_29122026/`.
+
+- **Page de connexion** (`src/ui_login.py`, réécrite ; même API `LoginWindow` / `ask_login`) :
+  - arrière-plan local `assets/login/background.jpg`. C'est une vraie image de la vidéo
+    E18 Lysaker (domaine public), annotée par le système. Origine et limites :
+    `assets/login/CREDITS.md` ; générateur : `tools/generer_fond_connexion.py` ;
+  - deux zones : présentation à gauche, carte translucide à droite ;
+  - erreur dans la carte, indicateur « Connexion en cours… », bouton œil ;
+  - mise en page recalculée au redimensionnement ; fond uni si l'image manque.
+- **Page « User Management »** (`src/ui_users.py`, réécrite) :
+  - compteurs, puis tableau Nom complet | Identifiant | Rôle | Statut | Actions, avec
+    badges et boutons Modifier et Désactiver / Réactiver ;
+  - formulaire **+ Ajouter un utilisateur** : Nom complet, Identifiant, Mot de passe,
+    Confirmer, Rôle Administrateur ou Opérateur ;
+  - tableau, compteurs et journal rafraîchis après chaque opération.
+- **Logique métier** : `src/auth.py` n'est pas modifié. Les permissions et la protection
+  du dernier administrateur restent vérifiées dans `AuthService`. La page ajoute
+  seulement deux contrôles de formulaire : nom complet obligatoire (80 caractères au
+  plus) et confirmation identique.
+- **Données** : la base réelle `results/auth.db` n'a pas été réinitialisée. Son SHA-256 est
+  identique avant et après. Elle n'a été lue que sous forme de copie temporaire, pour
+  vérifier les comptes de démonstration.
+- **Exigence modifiée, test réécrit** : `test_administrateur_gere_les_comptes_depuis_la_page`
+  pilotait l'ancien formulaire latéral (`tree`, `create()`, `save()`). Il est remplacé par
+  `test_page_user_management_tableau`, `test_ajout_utilisateur_par_la_fenetre` et
+  `test_modification_et_desactivation_depuis_le_tableau`, qui couvrent les mêmes cas,
+  plus d'autres.
+- **Tests ajoutés** (`tests/test_auth_interface.py`) :
+  - connexion Opérateur par Entrée ;
+  - éléments de la page et bouton œil ;
+  - fond chargé sans réseau (socket interdit) ;
+  - fond absent ;
+  - disposition à 6 tailles ;
+  - carte lisible sur fond blanc ;
+  - protection du dernier administrateur ;
+  - refus pour l'opérateur, même avec la page construite de force.
+- **Limite** : avec le service, la règle « dernier administrateur actif » ne peut pas
+  être déclenchée. L'acteur doit être un administrateur actif et ne peut pas agir sur
+  son propre compte. Le test vérifie donc les refus réellement atteints (« propre
+  compte », « propre rôle ») et que le nombre d'administrateurs actifs ne descend
+  jamais sous 1.
+- **Tests** : 655 réussis, 0 échec, 0 ignoré (`-W error`, 3 min 38).
+
+## 24. Préparation de la publication : fichiers exclus, verrouillage, nom complet (29/12/2026, non commité)
+
+- **Fichiers exclus du prochain commit** (vérifié avec `git check-ignore` et `git ls-files`) :
+  - ignorés : `results/COMPTES_DEMO.txt`, `results/auth.db` (règles `results/*` et `*.db`),
+    `.env` (règle de la racine du dépôt), `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.venv/`,
+    `results/rag_index`, `configs/local/`, les vidéos et les poids autres que `best.pt` ;
+  - aucun de ces fichiers n'est suivi par Git ; l'index Git est vide ;
+  - aucun mot de passe de démonstration réel, aucune clé d'API et aucun hash Argon2 réel dans
+    les 1549 fichiers suivis ou à ajouter.
+- **Fichiers suivis malgré une règle d'ignore** (ajoutés avant la règle ; non retirés) :
+  - `models/best.pt` : modèle de l'équipe, voulu dans le dépôt ;
+  - `dataset/` : 1188 fichiers (images et étiquettes Roboflow), suivis depuis le commit
+    `489d7ef`.
+  Les retirer du suivi (`git rm --cached`) est une décision de l'équipe, qui n'a pas été prise.
+- **Statut « Verrouillé »** : tests ajoutés, sans changement du code de verrouillage :
+  - 4 échecs, puis 5 échecs ;
+  - expiration à LOCK_SECONDS ± 1 s ;
+  - levée par réactivation ;
+  - identifiant inconnu ;
+  - badge dans le tableau.
+  `ui_users.user_status` utilise maintenant l'horloge du service (`AuthService.wall`).
+- **Nom complet dans `AuthService`** : nouvelle fonction `auth.check_full_name`.
+  - Toujours appliqué : espaces normalisés, 80 caractères au plus, pas de caractère de contrôle.
+  - Nom obligatoire seulement avec `require_full_name=True` (nouvel argument facultatif de
+    `create_user` et `update_user`, utilisé par la page User Management). Les anciens appels
+    avec un nom vide restent acceptés.
+  - La page n'a plus sa propre copie de la règle.
+- **Inchangés** : fichiers des membres 1 à 3 (aucune différence avec `HEAD`), `models/best.pt`
+  (SHA-256 `e523a0a4…`), vidéos (aucune modifiée depuis le 24/12/2026).
+- **Tests** : 662 réussis, 0 échec, 0 ignoré (`-W error`, 4 min 46).

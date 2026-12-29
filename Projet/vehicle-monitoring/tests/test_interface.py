@@ -258,6 +258,9 @@ def test_km_h_affiches_marques_selon_la_calibration(tmp_path, speed, star):
     véhicules, historique, statistiques) ; en mode vérifié, aucun « * »."""
     pytest.importorskip("tkinter")
     app = _app_with(tmp_path, speed=speed)
+    # depuis le 29/12/2026, l'interface n'affiche les estimations que si l'utilisateur coche
+    # « Afficher les vitesses estimées » (le seul show_unverified_kmh de la scène ne suffit plus)
+    app.settings["show_estimated_speeds"] = bool(speed.get("show_unverified_kmh"))
     try:
         app.start_analysis()
         assert _pump(app, lambda: not app.controller.is_running() and "terminée" in app.status_var.get())

@@ -30,12 +30,17 @@ réécrits après coup.
 | `README.md` | état actuel (corrections postérieures à `f03f4a9` incluses) | utilisation, configuration, règles, tests, **limites actuelles** |
 | `RAPPORT_FINAL.md` | `37d0bec` (historique) | réalisation de la partie du membre 4 et intégration ; 97 tests à cette date |
 | `AUDIT_FINAL.md` | audit de `37d0bec` (historique) | audit indépendant ; plusieurs points ont été corrigés depuis (voir son bandeau) |
-| `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 17 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale ; 14 : nouvelles vidéos, diagnostic vélo/moto ; 15 : finalisation (RAG sur les résultats, avis externe vélo/moto, fin d'analyse après une erreur disque) ; 16 : vraies infractions, vitesse, catégories ; 17 : modèle 5 classes, garde anti-double comptage, erreur Tkinter |
-| `RAPPORT_FINAL_PROJET.md` | état actuel (24/12/2026, non commité) | **rapport final** : architecture, fonctionnalités validées, résultats des tests et des vidéos, RAG, XAI, limites, scénario de démonstration ; **§ 13 : état final** (réel / simulé / limites, comparaison des deux modèles) |
+| `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 18 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale ; 14 : nouvelles vidéos, diagnostic vélo/moto ; 15 : finalisation (RAG sur les résultats, avis externe vélo/moto, fin d'analyse après une erreur disque) ; 16 : vraies infractions, vitesse, catégories ; 17 : modèle 5 classes, garde anti-double comptage, erreur Tkinter ; 18 : fiabilité du comptage (règles R3 et E1, diagnostic) |
+| `RAPPORT_FINAL_PROJET.md` | état actuel (24/12/2026, non commité) | **rapport final** : architecture, fonctionnalités validées, résultats des tests et des vidéos, RAG, XAI, limites, scénario de démonstration ; **§ 13 : état final** (réel / simulé / limites, comparaison des deux modèles) ; **§ 14 (25/12/2026) : fiabilité réelle du comptage**, diagnostic par origine d'erreur, avant/après, données nécessaires |
+| `docs/PROTOCOLE_VALIDATION_HUMAINE.md` | état actuel (25/12/2026) | ce que valent les références existantes (propositions de Claude, biais), extraits à annoter, double annotation et accord, annotation des images de test |
+| `docs/audit_fiabilite_25122026/AUDIT.md` | état actuel (25/12/2026) | **audit de fiabilité complet** : interface réelle, référence de comptage relevée à l'aveugle sur les 4 vidéos de test (provisoire), résultats par vidéo et par modèle, défauts corrigés et non corrigés, passages à faire vérifier |
+| `docs/DEMO_SOUTENANCE.md` | état actuel (29/12/2026) | **démonstration de soutenance de 7 minutes avec les deux comptes** (opérateur puis administrateur) : préparation, déroulé chronométré, résultats observés, texte oral, plan de secours |
+| `docs/QUESTIONS_PROFESSEUR.md` | état actuel (29/12/2026) | questions probables du jury et réponses exactes, avec leurs sources |
 | `docs/GUIDE_DEMO.md` | état actuel | **guide de démonstration** : déroulé, résultats attendus, ce qui est validé et ce qui reste expérimental |
 | `docs/NOUVELLES_VIDEOS.md` | état actuel | 8 nouvelles vidéos réelles : sources, licences, conversion, configurations, **résultats mesurés**, diagnostic « vélo affiché comme moto » et limites |
 | `docs/RAG.md` | état actuel | assistant documentaire : sources, chaîne, configuration, commandes, limites |
 | `docs/EXPLICABILITE.md` | état actuel | explications des détections et alertes, carte d'occlusion, méthodes écartées |
+| `docs/AUTHENTIFICATION.md` | état actuel (29/12/2026) | **connexion et rôles** (Administrateur / Opérateur) : permissions, stockage Argon2id, sessions, comptes de démonstration, procédure de test, limites |
 
 ---
 
@@ -66,6 +71,30 @@ réécrits après coup.
 
 Non réalisés (optionnels du cahier) : OCR de plaques, flux caméra temps réel.
 
+### Règle de comptage : franchissement de la ligne
+
+Comment le système décide qu'un véhicule a franchi la ligne de comptage : la ligne
+de comptage est horizontale, à la hauteur `line_y` de la scène. Un véhicule est
+compté une seule fois, quand le **centre de sa boîte** (centroïde) passe d'un côté à
+l'autre de la ligne entre deux images successives (`src/tracking_count.py`). La
+catégorie et le sens comptés sont ceux de l'image du franchissement : « vers le bas »
+ou « vers le haut » de l'image. Avec une caméra basse, le centre d'une grande boîte
+passe la ligne un peu après le contact visuel du véhicule avec la ligne.
+
+La garde anti-double comptage (`src/count_guard.py`) refuse un franchissement :
+- **R1** : la boîte est géante et éphémère ;
+- **R2** : c'est le même véhicule suivi sous deux identifiants ;
+- **R3** : c'est une boîte partielle d'un véhicule déjà compté.
+
+La règle **E1** compte un véhicule détecté pour la première fois juste après la ligne,
+s'il s'en éloigne ensuite. Chaque décision est tracée dans `quality.json`.
+
+Le système n'enregistre ni la marque, ni la couleur, ni la plaque, ni le conducteur.
+
+Limites mesurées : boîtes fusionnées de deux véhicules voisins, voiture avec remorque
+parfois comptée deux fois, véhicule masqué par un camion non détecté (section 11 et
+`docs/audit_fiabilite_25122026/`).
+
 ## 1 bis. Assistant documentaire (RAG)
 
 Page « Assistant RAG » ou `python -m src.rag ask "…"`. Détails : `docs/RAG.md`.
@@ -88,6 +117,13 @@ Page « Assistant RAG » ou `python -m src.rag ask "…"`. Détails : `docs/RAG.
     contrôlées : une réponse sans citation valide n'est pas affichée.
 - **Garde-fous** :
   - sans passage pertinent : « pas d'information suffisante », sans source ;
+  - en recherche lexicale (TF-IDF), un passage n'est retenu que s'il partage
+    au moins **2 termes** (racinisés) avec la question : une question hors
+    sujet ne reçoit plus de passages au hasard (audit D3, 26/12/2026 ;
+    17 questions documentées et 10 hors sujet, `tests/test_rag_pertinence.py`).
+    Après cette modification, un index plus ancien est refusé (« reconstruisez-le ») :
+    bouton **Construire / mettre à jour l'index** de la page Assistant RAG ou
+    `python -m src.rag build` ;
   - avertissement si aucun document réglementaire ne couvre une question
     juridique ;
   - rappel qu'une alerte n'est pas une infraction constatée.
@@ -133,6 +169,42 @@ Détails : `docs/EXPLICABILITE.md`.
   quand on masque chaque zone de la boîte. EigenCAM a été étudié puis écarté
   (cartes non spécifiques à la détection).
 - Une donnée absente est affichée « non enregistré », jamais inventée.
+- **Pourquoi un véhicule est compté :** ID, classe, image et temps vidéo, sens,
+  règle appliquée (« le centre de la boîte franchit la ligne de comptage
+  y = N px », ou E1 / R1-R3 de la garde anti-double comptage).
+- Ces explications décrivent les **règles du système** appliquées après la
+  détection, **pas le raisonnement interne du réseau YOLO** (limite rappelée
+  dans chaque explication).
+
+## 1 quater. Authentification et rôles
+
+L'application graphique s'ouvre sur une **page de connexion** : vraie image de trafic
+annotée par le système en arrière-plan (fichier local `assets/login/background.jpg`, pas
+d'accès Internet), carte de connexion « Welcome Back ». Détails :
+`docs/AUTHENTIFICATION.md` (§ 7 pour la présentation).
+
+- **Deux rôles** :
+  - **Administrateur** : accès complet, dont la page Paramètres, le choix d'un
+    fichier de configuration, la reconstruction de l'index RAG et la page
+    **Utilisateurs** (« User Management » : **+ Ajouter un utilisateur**
+    Administrateur ou Opérateur, modifier, désactiver ou réactiver des comptes) ;
+  - **Opérateur** : analyses vidéo, résultats, alertes (et leur
+    qualification), explicabilité, RAG, historique, exports et rapports.
+- **Sécurité** :
+  - comptes dans `results/auth.db` (SQLite, non versionnée), mots de passe
+    hachés en **Argon2id** ;
+  - message unique « Identifiant ou mot de passe incorrect » ; verrouillage de
+    5 min après 5 échecs ;
+  - session fermée après 30 min d'inactivité ou dès que le compte est
+    désactivé ;
+  - journal des connexions et des refus d'accès.
+- **Accès directs** : chaque action réservée revérifie le rôle en base, même
+  appelée hors du menu (« Accès refusé : le rôle Opérateur ne permet pas
+  de … »).
+- **Comptes de démonstration** `admin` et `operateur` : créés au premier
+  lancement avec des mots de passe aléatoires, écrits seulement dans
+  `results/COMPTES_DEMO.txt` (non versionné). Pour les régénérer :
+  `tools\comptes_demo.py --reinitialiser`.
 
 ## 2. Architecture
 
@@ -297,9 +369,19 @@ Toujours depuis la racine du projet, environnement activé. **Utiliser
 `python -m ...`** : `src/statistics.py` porte le nom d'un module standard, et
 `python src/main.py` le masquerait.
 
+**Commande exacte sous Windows (PowerShell), sans activer l'environnement :**
+
+```powershell
+cd C:\Projet_Comptage_de_vehicule_avec_yolo\Projet\vehicle-monitoring
+.venv\Scripts\python.exe -m src.main --video videos\input\car-detection.mp4 --config config.demo.json
+```
+
+Dans le tableau ci-dessous, `python` désigne ce `.venv\Scripts\python.exe`.
+
 | Commande | Effet |
 |---|---|
-| `python -m src.main` | Interface graphique (page Supervision vidéo, liste « Scène » : vidéo + configuration adaptée) |
+| `python -m src.main` | Page de connexion, puis interface graphique (page Supervision vidéo, liste « Scène » : vidéo + configuration adaptée) |
+| `python tools\comptes_demo.py` | Crée les 2 comptes de démonstration si la base des comptes est vide (`--liste`, `--reinitialiser`) |
 | `python -m src.main --video videos\input\autoroute_a40_dortmund.webm --config configs\autoroute_a40.json` | Interface, scène A40 (vitesse par véhicule, alerte indicative) |
 | `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json` | Interface avec la vidéo pré-sélectionnée |
 | `python -m src.main --video V --headless --config config.demo.json` | Analyse sans interface (alertes affichées dans la console) |
@@ -366,11 +448,15 @@ boîte, elle disparaissait en bas de l'image) et sa taille suit la résolution :
   jaunes « zone de mesure de vitesse ».
 
 Affichage des estimations : la préférence **« Afficher les vitesses estimées »**
-(page Paramètres, active par défaut, enregistrée dans
-`results/app_settings.json`) affiche les km/h d'une calibration non vérifiée
-avec la mention « est. » ou « * ». Désactivée, c'est `speed.show_unverified_kmh`
-de la configuration qui décide (par défaut : masqués). En mode console
-(`--headless`), seule la configuration compte. Le bandeau affiche la limite et
+(page Paramètres, **désactivée par défaut depuis le 26/12/2026** : aucune
+calibration des scènes fournies n'est validée ; enregistrée dans
+`results/app_settings.json`) affiche, si on la coche, les km/h d'une calibration
+non vérifiée avec la mention « est. » ou « * ». Par défaut, ils sont donc
+affichés « masquée » (vidéo, tableaux, tableau de bord, PDF), **même si la
+configuration de la scène autorise les estimations** (`speed.show_unverified_kmh`,
+vrai pour l'A40, Ramsum et « parking vitesses » ; corrigé le 29/12/2026, l'A40
+affichait encore « 48.2* »). En mode console (`--headless`), seule la
+configuration compte. Le bandeau affiche la limite et
 la marge ; `Limite DEMO` quand `speed.demo_limit` vaut `true` (limite choisie
 pour la démonstration, pas la signalisation réelle). Une alerte indicative
 s'affiche dans un bandeau orange « Dépassement potentiel INDICATIF », jamais
@@ -604,8 +690,8 @@ Colonnes documentées (encodage UTF-8 avec BOM, lisible dans Excel) :
 
 | Fichier | Colonnes |
 |---|---|
-| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status, details_json, calibration_status` (`details_json` : sens observé et autorisé d'un contresens, fenêtre de lissage et estimations brutes d'une alerte de vitesse, etc.) |
-| véhicules | `analysis_id, track_id, vehicle_class, first_time_s, last_time_s, direction, counted, counted_time_s, last_speed_kmh, max_speed_kmh, median_speed_kmh, n_speed_samples, calibration_status` |
+| événements | `analysis_id, event_id, event_type, video_time_s, frame_index, track_id, vehicle_class, speed_kmh, speed_limit_kmh, light_state, confidence, snapshot_path, review_status, details_json, speed_nature, calibration_status` (`details_json` : sens observé et autorisé d'un contresens, fenêtre de lissage et estimations brutes d'une alerte de vitesse, etc.) |
+| véhicules | `analysis_id, track_id, vehicle_class, first_time_s, last_time_s, direction, counted, counted_time_s, last_speed_kmh, max_speed_kmh, median_speed_kmh, n_speed_samples, speed_nature, calibration_status` |
 | statistiques | `analysis_id, dimension, key, value` (totaux, par catégorie, par sens, par type, **dimension `alertes`** avec des compteurs séparés : `excès_de_vitesse_calibration_vérifiée`, `vitesses_indicatives_non_validées`, `contresens_potentiels`, `feux_rouges_potentiels`, `congestions`, par période, vitesses, et la ligne `vitesse, calibration_status`) |
 | `tracks.csv` (par image) | colonnes du pipeline du membre 3 (dont `speed_kmh` **brute**) + `light_state`, `calibration_status`, `speed_smoothed_kmh` (médiane glissante, vide tant qu'il n'y a pas assez d'estimations) |
 
@@ -616,6 +702,13 @@ Colonnes documentées (encodage UTF-8 avec BOM, lisible dans Excel) :
 
 Les valeurs brutes ne sont jamais supprimées. La colonne a été ajoutée en
 dernière position pour ne pas décaler les colonnes existantes.
+
+`speed_nature` (avant-dernière colonne, 26/12/2026) dit en clair, sur chaque
+ligne qui porte des km/h, ce qu'ils valent : `mesure (calibration verifiee)`,
+`estimation NON validee - pas une mesure`, ou
+`estimation NON validee - statut de calibration inconnu` ; elle est vide quand
+la ligne n'a aucune vitesse. Un export ne présente donc jamais une estimation
+non validée comme une mesure.
 
 **Catégorie et sens d'un véhicule** (table `vehicles`, `vehicules.csv`,
 statistiques) :
@@ -643,9 +736,10 @@ expérimental) est dans **`docs/GUIDE_DEMO.md`**. Version courte :
 1. `python -m pytest -q -W error` : 516 tests réussis, en 2 à 4 minutes (voir section 9).
 2. `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json`
 3. **Supervision vidéo** : cliquer **Lancer l'analyse**. On voit :
-   - la vidéo annotée, avec ID, catégorie et vitesse au-dessus de chaque
-     véhicule (« ~N km/h est. » : calibration de la démo non vérifiée ;
-     « calcul en cours... » au début de chaque suivi) ; **Pause** fige l'image,
+   - la vidéo annotée, avec ID et catégorie au-dessus de chaque véhicule ; la
+     vitesse est « masquée » par défaut (calibration de la démo non vérifiée ;
+     cocher « Afficher les vitesses estimées » dans Paramètres pour voir
+     « ~N km/h est. ») ; **Pause** fige l'image,
      **Plein écran** (F11) agrandit la vidéo ;
    - la ligne de comptage (bleue) et la ligne d'arrêt, colorée selon le feu ;
    - le feu **simulé** (affiché « simulé ») et les compteurs par catégorie et par sens ;
@@ -653,7 +747,7 @@ expérimental) est dans **`docs/GUIDE_DEMO.md`**. Version courte :
 4. Relancer, puis cliquer **Arrêter** au milieu : le statut « arrêtée » est
    enregistré dans l'historique.
 5. Onglet **Véhicules et vitesses** du panneau latéral : IDs, sens, comptage,
-   vitesses marquées « * » (estimations).
+   vitesses « masquée » (ou marquées « * » si l'option est cochée).
 6. **Infractions et événements** : sélectionner un événement pour afficher sa
    capture et sa nature ; **Voir la séquence** ; le marquer confirmé ou rejeté ;
    exporter en CSV.
@@ -671,10 +765,11 @@ vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -q -W error` lance **544 tests** (`-W error` : avertissements
+`python -m pytest -q -W error` lance **662 tests** (`-W error` : avertissements
 traités comme des erreurs). Résultat attendu :
-- **544 réussis** lorsque toutes les ressources de test sont présentes
-  (mesuré le 24/12/2026 dans le dossier du projet, en 2 min 16) ;
+- **662 réussis** lorsque toutes les ressources de test sont présentes
+  (mesuré le 29/12/2026 dans le dossier du projet, en 4 min 46 ; 655 en 3 min 38 après la
+  refonte de la connexion ; 640 en 4 min 23 avant ; 2 min 56 pour 573 tests le 25/12/2026) ;
 - sans les vidéos de `videos/input/nouvelles/`, les 8 tests
   `test_video_reelle_lisible_et_caracteristiques` sont ignorés ; sans
   `models/best.pt`, `test_classes_declarees_dans_best_pt` l'est aussi ;
@@ -711,7 +806,18 @@ d'infractions, la catégorie unique et le mode vélo (section 16,
 `tests/test_categories.py`), 544 avec la garde anti-double comptage, le choix du
 modèle, la fermeture des analyses orphelines et le correctif Tkinter (section 17,
 `tests/test_count_guard.py`, `tests/test_choix_modele.py`,
-`tests/test_analyses_orphelines.py`, `tests/test_tk_thread_gc.py`).
+`tests/test_analyses_orphelines.py`, `tests/test_tk_thread_gc.py`), 564 avec les règles R3
+et E1 et l'outil de diagnostic du comptage (`tests/test_count_guard.py`,
+`tests/test_diagnostic_comptage.py`), 573 après l'audit de fiabilité du 25/12/2026 (attribut
+non enregistré signalé, règle de comptage documentée : `tests/test_assistant_analyse.py`,
+`tests/test_rag_documentation.py`), 604 après la finalisation du 26/12/2026 (RAG hors sujet,
+vitesses masquées par défaut, colonne `speed_nature` : `tests/test_rag_pertinence.py`,
+`tests/test_statistics.py`), 638 avec l'explication de la règle de comptage et
+l'authentification (`tests/test_explainability.py`, `tests/test_auth.py`, `tests/test_auth_interface.py`), 640 après la vérification finale du 29/12/2026
+(thread du RAG après reconnexion, km/h masqués même si la scène les autorise :
+`tests/test_tk_thread_gc.py`, `tests/test_interface_final.py`), 655 après la refonte de la page
+de connexion et de la page « User Management » (`tests/test_auth_interface.py`), 662 avec le
+statut « Verrouillé » et la validation du nom complet dans `AuthService` (`tests/test_auth.py`).
 
 Les données synthétiques sont signalées dans chaque fichier ;
 `tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de
@@ -799,12 +905,23 @@ compte des doubles sur les véhicules longs, de faux « motorbike » et seulemen
 Détails : `RAPPORT_FINAL_PROJET.md`, § 13. Certaines images COCO
 d'entraînement sont NC : usage non commercial.
 
-**Doubles comptages.** La garde `src/count_guard.py` écarte un franchissement
-dans deux cas : une boîte éphémère qui recouvre un véhicule déjà suivi, ou un
-ID qui recouvre un véhicule déjà compté. Chaque cas est tracé dans
-`quality.json`, l'historique et l'explication. Elle a évité 3 doubles réels
-sans retirer de véhicule voisin. Un changement d'ID sans recouvrement
-(San Francisco #351) reste compté deux fois.
+**Doubles comptages et entrées tardives (25/12/2026).** La garde
+`src/count_guard.py` écarte un franchissement dans trois cas : une boîte
+éphémère qui recouvre un véhicule déjà suivi (R1), un ID qui recouvre un
+véhicule déjà compté (R2), une boîte partielle d'un véhicule déjà compté
+reprise en grande boîte (R3, cas San Francisco #351, corrigé). La règle E1
+compte un véhicule détecté pour la première fois juste après la ligne (que
+le compteur du membre 2 ne pouvait pas compter), sauf s'il reprend un véhicule
+déjà compté. Chaque décision est tracée dans `quality.json`, l'historique et
+l'explication. Restent non corrigés : les doubles sur véhicules longs du
+modèle 5 classes et le camion articulé de Jiangsu (`best.pt`). Les références
+de comptage sont des propositions à valider par des humains
+(`docs/PROTOCOLE_VALIDATION_HUMAINE.md`) ; chiffres : `RAPPORT_FINAL_PROJET.md`, § 14.
+L'audit du 25/12/2026 (`docs/audit_fiabilite_25122026/AUDIT.md`, référence relevée à
+l'aveugle, provisoire) mesure en plus : voiture + remorque comptée deux fois (Lysaker,
+deux modèles), boîtes fusionnées de véhicules voisins, véhicule masqué par un camion
+non détecté, contresens sans alerte quand le suivi est fragmenté ; et, dans le RAG,
+un passage hors sujet affiché pour une question sans réponse (recherche lexicale).
 
 **Vélos affichés « motorbike ».** `best.pt` n'a que 4 classes (bus, car,
 motorbike, truck), et aucune classe vélo. Un vélo reçoit donc le score

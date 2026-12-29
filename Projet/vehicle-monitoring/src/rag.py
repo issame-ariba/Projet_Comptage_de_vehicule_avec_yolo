@@ -49,7 +49,13 @@ CATEGORY_SHORT = {"technique": "Technique", "reglementaire": "Réglementaire",
                   "pedagogique": "Pédagogique"}
 SUPPORTED_SUFFIXES = (".pdf", ".md", ".txt")
 DEFAULT_MIN_SCORE = {"tfidf": 0.08, "ollama": 0.45}
-INDEX_FORMAT = 1
+# Recherche lexicale (TF-IDF) : un passage n'est retenu que s'il partage au moins
+# MIN_SHARED_TERMS termes (racinisés) avec la question, ou tous si la question n'en a
+# qu'un. Un seul mot commun (« prix » dans « Prix à payer ») ne suffit pas : audit D3 du
+# 25/12/2026, réglé sur un jeu de 17 questions documentées et 10 questions hors sujet
+# (tests/test_rag_pertinence.py), jamais sur les vidéos de test.
+MIN_SHARED_TERMS = 2
+INDEX_FORMAT = 2    # 2 : racinisation « -ion » (détection -> detect) ; un index de format 1 est à reconstruire
 
 NO_ANSWER_TEXT = ("Je n'ai pas trouvé d'information suffisante dans les documents indexés "
                   "pour répondre à cette question.")
@@ -86,7 +92,7 @@ votre vous y ete etait sera c l n s t j m quel quelle quels quelles comment pour
 dont ou fait faire peut plus moins tres aussi ainsi alors comme cela ca the of and to is in
 """.split())
 
-_SUFFIXES = ("issements", "issement", "ations", "ation", "ements", "ement", "ments", "ment",
+_SUFFIXES = ("issements", "issement", "ations", "ation", "ions", "ion", "ements", "ement", "ments", "ment",
              "euses", "euse", "eurs", "eur", "ives", "ive", "ites", "ite", "iques", "ique",
              "ees", "ee", "es", "er", "ez", "s", "x", "e")
 
@@ -455,6 +461,11 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def shared_terms(query, chunk):
+    """Termes racinisés communs à la question et au passage (titre et section compris)."""
+    return set(tokenize(query)) & set(tokenize(embedding_text(chunk)))
+
+
 def embedding_text(chunk):
     """Texte vectorisé : le dernier titre de section est répété pour qu'une
     question qui nomme une section la retrouve en priorité."""
@@ -536,7 +547,13 @@ class RagIndex:
         return self.store.search(qvec, k or self.cfg["top_k"], categories)
 
     def relevant(self, query, k=None, categories=None):
-        return [h for h in self.search(query, k, categories) if h.score >= self.min_score]
+        """Passages au-dessus du seuil ; en TF-IDF, ils doivent aussi partager assez
+        de termes avec la question (voir MIN_SHARED_TERMS). Rangs renumérotés."""
+        hits = [h for h in self.search(query, k, categories) if h.score >= self.min_score]
+        if self.embedder.name == "tfidf":
+            need = min(MIN_SHARED_TERMS, len(set(tokenize(query))))
+            hits = [h for h in hits if len(shared_terms(query, h.chunk)) >= need]
+        return [Hit(h.chunk, h.score, n) for n, h in enumerate(hits, 1)]
 
 
 # ======================================================================

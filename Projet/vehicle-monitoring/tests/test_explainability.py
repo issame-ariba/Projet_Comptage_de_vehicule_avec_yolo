@@ -242,3 +242,18 @@ def test_carte_d_occlusion_vrai_modele():
     res = xai.occlusion_map(MODEL, frame, box, cls, grid=4)
     assert res["base"] == pytest.approx(float(r.boxes.conf[0]), abs=0.02)
     assert res["drops"].shape == (4, 4) and np.isfinite(res["drops"]).all()
+
+
+# ---------- 26/12/2026 : le comptage est expliqué par la règle appliquée, pas par YOLO ----------
+def test_comptage_explique_par_la_regle_ligne_sens_et_classe():
+    rows = [{"track_id": 7, "frame": f, "time_s": f / 10, "class": "car", "confidence": 0.8,
+             "bbox": [100, 80 + 10 * f, 160, 120 + 10 * f], "direction": "down", "speed_kmh": None,
+             "counted": int(f == 3)} for f in range(6)]
+    e = xai.track_summary(rows, "masked", {"line_y": 150})
+    value = {i.label: i.value for i in e.items}["Comptage"]
+    assert value.startswith("compté à l'image 3 (t = 0.30 s)")
+    assert "classe car" in value and "y = 150 px" in value and "centre de la boîte" in value
+    assert xai.DIRECTION_FR["down"] in value
+    assert xai.SYSTEM_RULES_LIMIT in e.limits and "pas le raisonnement interne" in xai.SYSTEM_RULES_LIMIT
+    event = {"event_type": "inconnu", "id": 1, "analysis_id": 1, "track_id": 7, "video_time_s": 0.3, "frame_index": 3}
+    assert xai.SYSTEM_RULES_LIMIT in xai.explain_event(event, {"id": 1, "config_json": "{}"}, {}).limits

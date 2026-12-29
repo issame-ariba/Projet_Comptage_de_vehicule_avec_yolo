@@ -24,3 +24,7 @@ def _isolated_user_files(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(app_settings, "SETTINGS_PATH", base / "app_settings.json")
     monkeypatch.setattr(scenes, "LOCAL_DIR", base / "local")
     monkeypatch.setattr(scenes, "LOCAL_CATALOG_PATH", base / "local" / "scenes.json")
+    # comptes : jamais la base results/auth.db ni le fichier des identifiants de démo
+    from src import auth
+    monkeypatch.setattr(auth, "DEFAULT_DB_PATH", base / "auth.db")
+    monkeypatch.setattr(auth, "DEMO_CREDENTIALS_PATH", base / "COMPTES_DEMO.txt")

@@ -43,6 +43,9 @@ KINDS = (OBSERVED, CALCULATED, PARAMETER, ASSUMED)
 KIND_TITLES = {OBSERVED: "Informations observées", CALCULATED: "Valeurs calculées",
                PARAMETER: "Paramètres de configuration", ASSUMED: "Hypothèses (non vérifiées)"}
 NOT_RECORDED = "non enregistré"
+SYSTEM_RULES_LIMIT = ("Le comptage et les alertes sont décidés par des règles du système appliquées APRÈS "
+                      "la détection (franchissement de ligne, garde anti-double R1-R3/E1, contresens, feu) : "
+                      "cette explication décrit ces règles, pas le raisonnement interne du réseau YOLO.")
 CONFIDENCE_LIMIT = ("La confiance YOLO est le score de sortie du modèle pour cette boîte : elle "
                     "indique à quel point le modèle est sûr, pas POURQUOI il a reconnu cette "
                     "classe. Ce n'est pas une explication du modèle.")
@@ -262,7 +265,9 @@ def two_wheeler_info(analysis, track_id):
 
 
 def suppressed_count_info(analysis, track_id):
-    """Franchissement écarté comme double comptage (quality.json), ou None."""
+    """Décision de la garde de comptage (quality.json) pour cet ID, ou None :
+    franchissement écarté comme double (R1-R3), ou comptage ajouté par la règle
+    E1 « entrée tardive » (dict avec ``"kind": "E1"``)."""
     from config import resolve_path
     tracks = (analysis or {}).get("tracks_csv")
     if not tracks:
@@ -271,7 +276,11 @@ def suppressed_count_info(analysis, track_id):
         data = json.loads((resolve_path(tracks).parent / "quality.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return (data.get("suppressed_double_counts") or {}).get(str(track_id))
+    info = (data.get("suppressed_double_counts") or {}).get(str(track_id))
+    if info:
+        return info
+    late = (data.get("late_entry_counts") or {}).get(str(track_id))
+    return {**late, "kind": "E1"} if late else None
 
 
 def track_summary(rows, speed_mode="masked", cfg=None, two_wheeler=None, suppressed=None):
@@ -307,10 +316,19 @@ def track_summary(rows, speed_mode="masked", cfg=None, two_wheeler=None, suppres
           ", ".join(f"{DIRECTION_FR.get(k, k)} : {v}" for k, v in dirs.items()) or NOT_RECORDED,
           CALCULATED, "VehicleTrackerCounter (membre 2)")
     counted = [r for r in rows if r["counted"]]
-    if counted:
-        e.add("Comptage", f"compté à l'image {counted[0]['frame']} (t = {counted[0]['time_s']:.2f} s)",
-              CALCULATED, "VehicleTrackerCounter (membre 2)")
-    elif suppressed:
+    if counted and suppressed and suppressed.get("kind") == "E1":
+        e.add("Comptage", f"compté à l'image {counted[0]['frame']} (t = {counted[0]['time_s']:.2f} s) par la "
+              f"règle E1 : apparu à l'image {suppressed['first_frame']} juste après la ligne "
+              f"({suppressed['first_offset_px']} px), puis éloigné de {suppressed['moved_px']} px",
+              CALCULATED, "règle E1 « entrée tardive » (membre 4, src/count_guard.py)")
+    elif counted:
+        c = counted[0]
+        line = (f"la ligne de comptage y = {int(cfg['line_y'])} px" if cfg and cfg.get("line_y") is not None
+                else "la ligne de comptage")
+        e.add("Comptage", f"compté à l'image {c['frame']} (t = {c['time_s']:.2f} s), classe {c['class']}, "
+              f"sens {DIRECTION_FR.get(c['direction'], c['direction'] or 'inconnu')} : règle « le centre "
+              f"de la boîte franchit {line} »", CALCULATED, "VehicleTrackerCounter (membre 2)")
+    elif suppressed and suppressed.get("kind") != "E1":
         e.add("Comptage", f"NON compté : franchissement à l'image {suppressed['frame']} écarté comme double "
               f"de l'ID {suppressed['duplicate_of']} ({suppressed['rule']})",
               CALCULATED, "garde anti-double comptage (membre 4, src/count_guard.py)")
@@ -340,6 +358,7 @@ def track_summary(rows, speed_mode="masked", cfg=None, two_wheeler=None, suppres
     e.limits.append(MODEL_CLASSES_LIMIT)
     e.limits.append(CONFIDENCE_LIMIT)
     e.limits.append("Un changement d'ID par le suivi coupe la trajectoire en deux suivis distincts.")
+    e.limits.append(SYSTEM_RULES_LIMIT)
     e.data_sources.append("tracks.csv")
     return e
 
@@ -746,6 +765,13 @@ def explain_congestion_event(event, analysis, tracks=None, details=None):
 
 def explain_event(event, analysis, tracks=None):
     """Explication structurée d'un événement enregistré (ligne de ``events``)."""
+    e = _explain_event(event, analysis, tracks)
+    if SYSTEM_RULES_LIMIT not in e.limits:
+        e.limits.append(SYSTEM_RULES_LIMIT)
+    return e
+
+
+def _explain_event(event, analysis, tracks=None):
     try:
         details = json.loads(event.get("details_json") or "{}") or {}
     except ValueError:

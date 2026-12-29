@@ -171,3 +171,18 @@ def test_fermeture_pendant_analyse_sans_join_bloquant(app, monkeypatch):
         assert destroyed == [False]                  # fermée APRÈS la fin du thread
     finally:
         monkeypatch.undo()                           # join() réel pour le nettoyage
+
+
+def test_worker_rag_libere_les_dechets_tk_dans_le_thread_principal(tk_root):
+    """Constaté le 29/12/2026 : après déconnexion puis reconnexion, la reconstruction de
+    l'index (thread de travail) déclenchait le ramasse-miettes sur des objets Tk d'une
+    fenêtre précédente -> « main thread is not in main loop » puis arrêt de Tcl.
+    _Worker.start libère ces objets dans le thread principal avant de démarrer."""
+    from src.interface_xai import _Worker
+    keep = _discarded_canvas(tk_root)
+    tk_root.after = lambda ms, f: None                 # pas de suivi du résultat dans ce test
+    worker = _Worker(tk_root)
+    worker.start(lambda: None, lambda r, e: None)
+    worker.thread.join(5)
+    assert _gc_in_worker_while_main_blocked() == []
+    del keep
