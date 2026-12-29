@@ -1,0 +1,5 @@
+Dossier de documentation TECHNIQUE supplémentaire (fiches de composants,
+notes de réglage, documentation fournie par les membres de l'équipe).
+README.md, docs/RAG.md, docs/EXPLICABILITE.md et RAPPORT_CORRECTIONS.md sont
+déjà déclarés dans docs/rag/sources.json.
+Les fichiers dont le nom commence par « _ » ne sont pas indexés.

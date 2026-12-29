@@ -1,0 +1,153 @@
+[  25.2s] parking_demo durée 25 s | Analyse n°1 terminée : 377 images, 4 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_0 | fini
+[  25.2s] tableau véhicules : [('17', 'car', 'vers le bas', 'oui', '7.6*', '18.0*', '14.9*', 'estimée', '18', '00:25.68', '00:27.60'), ('11', 'car', 'vers le haut', 'oui', '8.3*', '12.2*', '9.4*', 'estimée', '26', '00:16.32', '00:18.88'), ('8', 'car', 'vers le haut', 'non', '1.7*', '1.8*', '1.6*', 'estimée', '5', '00:15.20', '00:16.16'), ('7', 'car', 'vers le bas', 'oui', '4.2*', '13.3*', '9.8*', 'estimée', '28', '00:15.20', '00:17.92'), ('4', 'car', 'vers le bas', 'non', '—', '—', '—', 'indisponible : calcul en cours (moins de 0,5 s de suivi dans la zone)', '0', '00:14.64', '00:15.04'), ('1', 'car', 'vers le haut', 'oui', '9.7*', '11.9*', '8.1*', 'estimée', '37', '00:04.72', '00:08.16')]
+[  26.1s] événements : [('1', '00:16.96', 'Vitesse indicative (calibration non validée)', '7', 'car', '12.5*', '10.0', '—', 'à vérifier', '12.5* > seuil 12.0* km/h (limite DEMO 10 + marge 2) (médiane 5)', 'Estimation'), ('2', '00:26.40', 'Feu rouge (potentiel)', '17', 'car', '15.9*', '—', 'ROUGE', 'à vérifier', 'sens vers le bas', 'Simulation'), ('3', '00:26.72', 'Vitesse indicative (calibration non validée)', '17', 'car', '15.9*', '10.0', '—', 'à vérifier', '15.9* > seuil 12.0* km/h (limite DEMO 10 + marge 2) (médiane 5)', 'Estimation')]
+[  31.4s] séquence : Lecture : annotated.mp4 à partir de 00:24.40
+[  53.4s] explication feu rouge :
+Passage potentiel au feu rouge — véhicule ID 17
+===============================================
+
+Informations observées :
+  • Analyse : n° 1 — car-detection.mp4  [analyses]
+  • Moment : image 330, t = 26.40 s  [events]
+  • Véhicule (ID de suivi) : 17  [ByteTrack]
+  • Catégorie : car  [YOLO best.pt]
+  • Confiance YOLO à cette image : 0.937  [tracks.csv]
+  • Boîte englobante à cette image : (33, 10) → (413, 303) px  [tracks.csv]
+
+Valeurs calculées :
+  • Type d'événement : Feu rouge (potentiel)  [events]
+  • Rouge depuis : 3.40 s  [stabilisation du feu]
+  • Direction calculée : vers le bas de l'image — d'après : point au sol au franchissement  [RedLightViolationDetector]
+  • Sens selon le suivi (centre de la boîte) : vers le bas de l'image  [VehicleTrackerCounter (membre 2)]
+  • Confirmation : toujours au-delà de la ligne à l'image 332  [RedLightViolationDetector]
+  • Position du point au sol : image 329 : (226, 278) px, côté d'approche ; image 330 : (223, 303) px, côté franchi  [tracks.csv + ligne d'arrêt]
+
+Paramètres de configuration :
+  • Ligne d'arrêt : [0, 300] → [768, 300] px, côté franchi : down  [config]
+  • Durée minimale de rouge : 0.5 s  [config]
+  • Images de confirmation : 3  [config]
+  • Sens soumis à la règle : tous  [config]
+
+Hypothèses (non vérifiées) :
+  • État du feu au franchissement : rouge (état stabilisé)  [traffic_light]
+  • Origine de l'état du feu : feu SIMULÉ (cycle programmé, mode schedule)  [events.details_json]
+
+Règle déclenchée :
+  Le véhicule a été vu du côté d'approche, son point au sol a traversé le segment de la ligne d'arrêt, le feu stabilisé était rouge depuis au moins la durée minimale, le sens est autorisé, et le véhicule est resté au-delà de la ligne pendant les images de confirmation (RedLightViolationDetector).
+
+Conclusion :
+  Passage POTENTIEL au feu rouge, à vérifier par un humain. Ce n'est pas une infraction constatée. Le feu est SIMULÉ : l'événement illustre la règle, il ne décrit pas l'état d'un vrai feu.
+
+Limites :
+  - La détection HSV du feu est expérimentale (jamais validée sur une vraie scène).
+  - La stabilisation retarde l'état rouge de quelques images.
+  - Un changement d'ID au moment du franchissement empêche l'alerte (faux négatif).
+  - Le point au sol dépend de la boîte : une boîte imprécise déplace le franchissement.
+
+Données utilisées : events (SQLite), analyses.config_json, tracks.csv
+
+[  94.6s] nouv_trafic_dense_e18_lysaker durée 41 s | Analyse n°2 terminée : 912 images, 45 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_ | fini
+[  94.6s] historique : [('2', '2026-12-25 20:38:39', 'trafic_dense_e18_lysaker.mp4', 'terminée', '912', '45', 'off', 'absente', '0', '4 paire(s), 3 compt. x2, 1 évité(s)'), ('1', '2026-12-25 20:37:54', 'car-detection.mp4', 'terminée', '377', '4', 'schedule', 'unverified', '3', '0 paire(s)')]
+[  96.3s] XAI 463 : ["• Comptage : NON compté : franchissement à l'image 895 écarté comme double de l'ID 436 (R1 boîte géante éphémère)  [garde anti-double comptage (membre 4, src/count_guard.py)]"]
+[ 129.3s] autoroute_a40_inverse durée 33 s | Analyse n°3 terminée : 735 images, 24 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_ | fini
+[ 129.3s] contresens : 21 [('4', '00:00.40', 'Contresens (potentiel)', '1', 'car', '—', '—', '—', 'à vérifier', 'observé vers la droite / autorisé vers la gauche (chaussee_gauche)', 'Séquence contrôlée'), ('5', '00:01.20', 'Contresens (potentiel)', '5', 'car', '—', '—', '—', 'à vérifier', 'observé vers la droite / autorisé vers la gauche (chaussee_gauche)', 'Séquence contrôlée')]
+[ 141.2s] note : Modèle 5 classes (best_5classes_v1.pt) : bus, car, motorbike, truck, bicycle. Classe vélo apprise sur 207 boîtes seuleme
+[ 141.7s] arrêt : Analyse n°4 arrêtée : 176 images, 1 véhicules comptés. Résultats : C:\Users\pc\AppData\Local\Temp\claude\s\377407368071\
+[ 141.7s] retour modèle : (configuration = best.pt)
+[ 142.8s] RAG « Quelle est la règle du feu rouge ? » (None) :
+Documentation indexée (RAG)
+
+Mode recherche documentaire (aucun modèle de langage) : voici les passages les plus pertinents. Aucune réponse n'est rédigée automatiquement ; lisez les passages et leurs sources.
+
+[1] (Technique — README.md, section « 6. Règles d'infraction (section 7 du cahier) »)
+**Feu rouge.** Une alerte n'est créée que si **toutes** ces conditions sont réunies :
+1. le véhicule (ID de suivi) a été vu du côté d'approche ;
+2. son point de contact au sol (milieu du bas de la boîte) traverse réellement
+ le segment de la ligne d'arrêt, dans le sens configuré ;
+3. au moment du franchissement, l'état **stabilisé** du feu est rouge depuis au
+ moins `min_red_duration_s` ;
+4. le véhicule reste au-delà de la ligne pendant `confirm_frames` images.
+
+[2] (Technique — docs/RAG.md, section « Questions sur les résultats d'une analyse (ajout du 24/12/2026) »)
+- **Règles liées.** Pour les alertes, la vitesse et la calibration, les règles
+ correspondantes sont ensuite citées depuis les documents (RAG).
+- **Données absentes.** Le cas est dit explicitement : « Aucune analyse n'est
+ enregistrée », « Aucune analyse n° 999 ».
+- **Questions de règle ou de fonctionnement** (« Quelle est la règle du feu
+ rouge ? », « Comment fonctionne le comptage ? ») : elles restent purement
+ documentaires (`assistant.analysis_topics`).
+
+[3] (Technique — docs/EXPLICABILITE.md, section « Alertes »)
+dernière position qui n'était pas sur la ligne, comme dans le détecteur ;
+ - image de confirmation et paramètres de la règle.
+ - Si le feu est **simulé**, la conclusion le dit : l'événement illustre la
+ règle, il ne décrit pas un vrai feu.
+- **Congestion :** début, durée, nombre de véhicules, vitesse moyenne, seuils
+ et zone.
+- Chaque explication se termine par ses **limites**, par exemple : HSV
+ expéri
+[ 143.8s] RAG « Combien de véhicules ont été comptés ? » (car-detection) :
+1. FAITS — données enregistrées par le système (SQLite, tracks.csv)
+
+Analyse n° 1 — car-detection.mp4
+================================
+
+Informations observées :
+  • Statut : terminée  [historique SQLite (analyses)]
+  • Images traitées : 377 / 377  [historique SQLite (analyses)]
+
+Valeurs calculées :
+  • Véhicules comptés (ligne de comptage) : 4  [VehicleTrackerCounter (membre 2) — historique SQLite]
+  • Comptés par catégorie : car : 4  [VehicleTrackerCounter (membre 2) — historique SQLite]
+  • Comptés par sens : vers le bas de l'image : 2, vers le haut de l'image : 2  [VehicleTrackerCounter (membre 2) — historique SQLite]
+
+Limites :
+  - Catégorie d'un véhicule : celle de best.pt à l'image où il franchit la ligne (figée, identique au comptage) ; avant le comptage, la classe la plus fréquente sur les images vues. Vidéo, alertes, base, exports et réponses utilisent cette même catégorie ; la classe brute de chaque image reste dans tracks.csv.
+  - Un véhicule est compté une seule fois, quand le CENTRE de sa boîte franchit la ligne de comptage horizontale ; sa catégorie et son sens sont ceux de l'image du franchissement.
+
+Données utilisées : historique SQLite : analyse n° 1 (tables analyses, vehicles, events)
+
+2. RÈGLES — documentation indexée (RAG)
+
+Réponse tirée des données réelles de l'analyse (aucun document nécessaire).
+
+[ 144.7s] RAG « Quel est le montant de l'amende pour un excès de vitesse en France ? » (None) :
+1. FAITS — données enregistrées par le système (SQLite, tracks.csv)
+
+Analyse n° 4 — intersection_tioumen.mp4
+=======================================
+
+Informations observées :
+  • Statut : arrêtée avant la fin  [historique SQLite (analyses)]
+  • Images traitées : 176 / 913  [historique SQLite (analyses)]
+
+Valeurs calculées :
+  • Alertes enregistrées : aucune alerte n'a été enregistrée pour cette analyse  [règles du système (violations.py) — table events]
+  • Véhicules avec une vitesse : aucun (scène non calibrée, ou aucun véhicule mesuré dans la zone de mesure)  [table vehicles]
+
+Paramètres de configuration :
+  • Feu de circulation : non configuré  [configuration de l'analyse]
+
+Hypothèses (non vérifiées) :
+  • Calibration de la scène : absente : aucune vitesse en km/h  [configuration de l'analyse]
+
+Limites :
+  - L'analyse n'a pas traité toute la vidéo : les chiffres ne portent que sur la partie analysée.
+  - Une alerte est une alerte POTENTIELLE, à vérifier par un humain, jamais une infraction constatée.
+
+Données utilisées : historique SQLite : analyse n° 4 (tables analyses, vehicles, events)
+
+2. RÈGLES — documentation indexée (RAG)
+
+Mode recherche documentaire (aucun modèle de langage) : voici les passages les plus pertinents. Aucune réponse n'est rédigée automatiquement ; lisez les passages et leurs sources.
+
+[1] (Technique — README.md)
+Prototype universitaire d'analyse de vidéos routières avec YOLO : détection et
+classification des véhicules, suivi (ByteTrack), comptage par catégorie et par
+sens, estimation de vitesse, état du feu, passages potentiels au feu rouge,
+excès de vitesse potentiels, congestion, historique SQLite, statistiques,
+export CSV et interface graphique Tkinter. S'y ajoutent un **assistant
+documentaire local (RAG)** et un **module d'explicabilité** d
+[ 146.7s] exports : [('evenements.csv', 1688), ('vehicules.csv', 510), ('rapport.pdf', 59116)]
+[ 156.5s] boîtes info: 3 | erreurs/avertissements: []
+[ 156.5s] exceptions Tk callbacks: aucune | non levables: aucune | threads: aucune

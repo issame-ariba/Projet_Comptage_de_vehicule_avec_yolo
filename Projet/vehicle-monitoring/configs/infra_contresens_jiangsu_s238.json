@@ -1,0 +1,105 @@
+{
+  "_commentaire": "Scene REELLE : videos/input/nouvelles/infractions/contresens_jiangsu_s238.webm (Wikimedia Commons, File:拿性命当儿戏！六旬老汉三次逆向行驶终被撞昏迷.webm, camera de trafic, domaine public ; voir docs/NOUVELLES_VIDEOS.md section 11). Route S238 K60+800, pont de Yongli (Jiangsu), 2021-07-27 07:01:19-07:02:44, camera FIXE. Le titre annonce un contresens, mais il n'est PAS visible dans les 84,8 s apres examen image par image (le moment de l'infraction a probablement ete coupe). Scene utilisee comme TEMOIN SANS INFRACTION : aucune alerte contresens attendue. Sens autorises releves sur les fleches au sol et le flux observe : chaussee gauche du premier plan vers la camera, chaussee droite (au-dela du separateur beton) en eloignement, route du fond a gauche vers le carrefour. Feu visible vers (705,378) mais aucune ligne d'arret exploitable : regle feu rouge desactivee. Pas de calibration : km/h non affiches.",
+  "line_y": 700,
+  "calibration": null,
+  "detection": {
+    "confidence": 0.1
+  },
+  "traffic_light": {
+    "mode": "off"
+  },
+  "stop_line": null,
+  "output": {
+    "save_video": false,
+    "save_captures": true
+  },
+  "wrong_way": {
+    "lanes": [
+      {
+        "name": "premier_plan_gauche_vers_camera",
+        "allowed_direction": [
+          180,
+          315
+        ],
+        "zone": [
+          [
+            235,
+            640
+          ],
+          [
+            570,
+            600
+          ],
+          [
+            900,
+            960
+          ],
+          [
+            290,
+            960
+          ]
+        ]
+      },
+      {
+        "name": "premier_plan_droite_eloignement",
+        "allowed_direction": [
+          -450,
+          -240
+        ],
+        "zone": [
+          [
+            640,
+            600
+          ],
+          [
+            930,
+            560
+          ],
+          [
+            1280,
+            700
+          ],
+          [
+            1280,
+            960
+          ],
+          [
+            950,
+            960
+          ]
+        ]
+      },
+      {
+        "name": "fond_gauche_vers_carrefour",
+        "allowed_direction": [
+          170,
+          180
+        ],
+        "zone": [
+          [
+            195,
+            330
+          ],
+          [
+            255,
+            330
+          ],
+          [
+            470,
+            520
+          ],
+          [
+            230,
+            540
+          ]
+        ]
+      }
+    ],
+    "min_displacement_px": 15,
+    "min_observations": 8,
+    "window": 5,
+    "max_angle_deg": 45.0,
+    "max_gap_frames": 5,
+    "duplicate_iou": 0.8
+  }
+}
