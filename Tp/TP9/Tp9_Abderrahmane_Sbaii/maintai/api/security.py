@@ -1,4 +1,4 @@
-"""Authentification par clé API (en-tête X-API-Key) et rôles : technicien ou admin."""
+
 import secrets
 from typing import Annotated
 
