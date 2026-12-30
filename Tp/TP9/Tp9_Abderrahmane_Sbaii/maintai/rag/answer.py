@@ -1,8 +1,4 @@
-"""Répondre à la question d'un technicien à partir des documents, en citant ses sources.
 
-Usage : python -m maintai.rag.answer "Que faire si la vibration dépasse 15 mm/s ?"
-        python -m maintai.rag.answer --role admin "Combien coûte un roulement 6205 ?"
-"""
 import argparse
 import sys
 
