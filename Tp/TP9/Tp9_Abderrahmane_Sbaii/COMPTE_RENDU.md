@@ -1,6 +1,6 @@
 # Compte rendu · TP9, partie 2 : un assistant qui répond, cite et se défend
 
-**Groupe :** …  ·  **Membres :** …  ·  **Date :** 30/12/2026
+**Groupe :** 5IIR G1 · **Membres :** Abderrahmane Sbaii · **Date :** 30/12/2026
 
 ---
 
@@ -168,7 +168,7 @@ et réponse exacte hors corpus avec liste de sources vide. Voir
 - Tests : 102 passed, 2 warnings.
 - Ollama disponible : modèles d'embedding et de langage présents.
 - Index reconstruit : 23 morceaux, phrase injectée affichée comme retirée.
-- Aucun commit ni push effectué.
+- Fichiers poussés dans Tp/TP9/Tp9_Abderrahmane_Sbaii sur GitHub.
 
 ## 9. Ce qui reste flou
 
