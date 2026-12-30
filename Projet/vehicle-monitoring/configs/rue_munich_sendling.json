@@ -1,0 +1,8 @@
+{
+  "_commentaire": "Scene : videos/input/rue_munich_sendling.webm (Wikimedia Commons, CC BY-SA 3.0, voir docs/VIDEOS_TEST.md). Carrefour urbain a Munich (Harras) : bus et voitures arrivant de sous le pont vers la camera, voitures traversant lateralement. Sert a tester la detection multi-categories, le suivi des IDs et le comptage (ligne franchie par le trafic venant du pont). Le feu visible est trop petit et lointain pour la lecture HSV : feu desactive. Aucune reference metrique fiable : PAS de calibration, aucune vitesse.",
+  "line_y": 760,
+  "calibration": null,
+  "traffic_light": {"mode": "off"},
+  "congestion": {"low_threshold": 6, "high_threshold": 12, "slow_speed_kmh": 10.0, "min_duration_s": 5.0},
+  "two_wheeler_check": {"enabled": true}
+}

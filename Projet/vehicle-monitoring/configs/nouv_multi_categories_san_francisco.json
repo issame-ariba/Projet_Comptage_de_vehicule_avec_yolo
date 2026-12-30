@@ -1,0 +1,17 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/multi_categories_san_francisco.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Market Street (San Francisco), camera fixe : voitures, taxis, trolleybus/bus, camionnettes, velos, pietons. Vehicules vers la camera et en eloignement. Pas de calibration : aucune dimension au sol fiable n'a pu etre relevee sans hypothese arbitraire ; les km/h ne sont PAS affiches (calibrer avec la page Parametres si besoin).",
+  "line_y": 750,
+  "calibration": null,
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  },
+  "two_wheeler_check": {
+    "enabled": true
+  }
+}

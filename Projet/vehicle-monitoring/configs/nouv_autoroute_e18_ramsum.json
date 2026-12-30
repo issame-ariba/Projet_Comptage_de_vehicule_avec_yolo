@@ -1,0 +1,45 @@
+{
+  "_commentaire": "Scene : videos/input/nouvelles/autoroute_e18_ramsum.mp4 (Wikimedia Commons, voir docs/NOUVELLES_VIDEOS.md). Autoroute E18 (Norvege) filmee depuis un pont, camera fixe. Chaussee de gauche : vehicules vers la camera (vers le bas) ; chaussee de droite : en eloignement (vers le haut). CALIBRATION APPROXIMATIVE (non verifiee) sur la chaussee de gauche uniquement : largeur = 2 voies entre ligne de rive blanche et ligne jaune (2 x 3,5 m = 7 m, hypothese ; les deux voies mesurent le meme nombre de pixels a chaque hauteur). Longueur entre y = 380 et y = 820 : 44,5 m, deduite des tirets de la ligne de voie (hypothese 3 m + 9 m = periode de 12 m) : 1/(y - 133,5) varie lineairement d'un tiret au suivant (5 tirets, point de fuite y ~ 133,5), ce qui donne la distance au sol entre les deux lignes. Coins dans l'image. Aucune mesure terrain : km/h ESTIMES. Limite 110 km/h = valeur usuelle des autoroutes norvegiennes, panneau non visible (demo_limit).",
+  "line_y": 700,
+  "calibration": {
+    "image_points": [
+      [
+        467,
+        380
+      ],
+      [
+        687,
+        380
+      ],
+      [
+        613,
+        820
+      ],
+      [
+        0,
+        820
+      ]
+    ],
+    "width_m": 7.0,
+    "length_m": 44.5
+  },
+  "speed": {
+    "calibration_status": "unverified",
+    "show_unverified_kmh": true,
+    "unverified_alerts": "indicative",
+    "limit_kmh": 110.0,
+    "margin_kmh": 10.0,
+    "min_consecutive": 5,
+    "demo_limit": true,
+    "limit_source": "valeur usuelle des autoroutes norvegiennes ; aucun panneau visible dans la video"
+  },
+  "traffic_light": {
+    "mode": "off"
+  },
+  "congestion": {
+    "low_threshold": 5,
+    "high_threshold": 12,
+    "slow_speed_kmh": 10.0,
+    "min_duration_s": 5.0
+  }
+}
