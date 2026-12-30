@@ -265,12 +265,12 @@ def test_carte_lisible_sur_zone_claire():
 def test_administrateur_acces_complet(make_app, boxes):
     app = make_app("admin", ADMIN_PWD)
     assert _visible_nav(app) == {"dashboard", "supervision", "events", "history", "assistant",
-                                 "explain", "settings", "users"}
-    for key in ("settings", "users"):
+                                 "explain", "settings", "indexing", "users"}
+    for key in ("settings", "indexing", "users"):
         app.show_page(key)
         assert app._current_page() == key
     assert app.config_button.instate(["!disabled"])
-    assert app.assistant_tab.build_button.instate(["!disabled"])
+    assert app.index_page.build_button.instate(["!disabled"])     # indexation : administrateur
     assert not boxes
 
 
@@ -278,8 +278,9 @@ def test_operateur_permissions(make_app, boxes, monkeypatch):
     app = make_app("operateur", OPER_PWD)
     assert _visible_nav(app) == {"dashboard", "supervision", "events", "history", "assistant", "explain"}
     assert "users" not in app.pages                         # page jamais construite
+    assert "indexing" not in app.pages and app.assistant_tab.index_page is None   # 30/12/2026
+    assert "administrateur" in app.assistant_tab.kb_var.get()   # état de l'index en lecture seule
     assert app.config_button.instate(["disabled"])
-    assert app.assistant_tab.build_button.instate(["disabled"])
     # pages autorisées
     for key in ("dashboard", "supervision", "events", "history", "assistant", "explain"):
         app.show_page(key)

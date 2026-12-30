@@ -7,10 +7,10 @@ vérité terrain certifiée tant que ce protocole n'a pas été appliqué.*
 
 | Fichier | Contenu | Origine | Statut |
 |---|---|---|---|
-| `docs/verification_comptage/franchissements_reference.json` | franchissements de la ligne (image, x, classe) sur 7 scènes | relevés par Claude sur balayages de ligne et vues recadrées, **après** avoir vu les comptages des modèles pour certaines scènes | proposition — à valider |
-| `docs/verification_categories/verite_test_v2.json` | boîtes de 66 images de test (846 objets évalués) | propositions du modèle tiers **yolo11n (COCO)**, classées, rejetées ou complétées par Claude | proposition — biaisée vers la géométrie des boîtes yolo11n |
-| `docs/verification_categories/etiquettes_manuelles.json` | catégorie de véhicules précis (vidéos réelles) | revue visuelle par Claude | proposition — à valider |
-| `docs/verification_categories/revue_annotations_v2.json` | revue des annotations du jeu v2 | revue par Claude | proposition — à valider |
+| `docs/verification_comptage/franchissements_reference.json` | franchissements de la ligne (image, x, classe) sur 7 scènes | relevés par un assistant d'IA sur balayages de ligne et vues recadrées, **après** avoir vu les comptages des modèles pour certaines scènes | proposition — à valider |
+| `docs/verification_categories/verite_test_v2.json` | boîtes de 66 images de test (846 objets évalués) | propositions du modèle tiers **yolo11n (COCO)**, classées, rejetées ou complétées par un assistant d'IA | proposition — biaisée vers la géométrie des boîtes yolo11n |
+| `docs/verification_categories/etiquettes_manuelles.json` | catégorie de véhicules précis (vidéos réelles) | revue visuelle par un assistant d'IA | proposition — à valider |
+| `docs/verification_categories/revue_annotations_v2.json` | revue des annotations du jeu v2 | revue par un assistant d'IA | proposition — à valider |
 
 Biais connus à corriger par la validation humaine :
 

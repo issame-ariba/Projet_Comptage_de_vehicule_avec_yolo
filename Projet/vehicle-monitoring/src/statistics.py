@@ -181,6 +181,42 @@ def alert_counts(events):
     return {label: by_type.get(etype, 0) for etype, label in ALERT_COUNT_KEYS}
 
 
+# Ordre d'affichage des types d'alerte (tableau de bord)
+ALERT_TYPES_ORDER = ("red_light", "wrong_way", "speeding", "speeding_indicative", "congestion")
+
+
+def alert_availability(config):
+    """Pour chaque type d'alerte : None si la règle est active avec cette configuration de
+    scène, sinon la raison (texte court). Sert à distinguer « 0 alerte » de « règle
+    impossible sur cette scène » (30/12/2026). ``config`` : dict de la configuration
+    enregistrée avec l'analyse (``config_json``) ; None = inconnue (ancienne analyse)."""
+    if not isinstance(config, dict):
+        return {k: None for k in ALERT_TYPES_ORDER}
+    reasons = {}
+    light = (config.get("traffic_light") or {}).get("mode", "off")
+    if not config.get("stop_line"):
+        reasons["red_light"] = "pas de ligne d'arrêt dans cette scène"
+    elif light in (None, "off"):
+        reasons["red_light"] = "aucun feu configuré"
+    else:
+        reasons["red_light"] = None
+    ww = config.get("wrong_way") or {}
+    reasons["wrong_way"] = None if ww.get("lanes") else "aucun sens de circulation configuré"
+    speed = config.get("speed") or {}
+    verified = speed.get("calibration_status") == "verified"
+    if not config.get("calibration"):
+        reasons["speeding"] = reasons["speeding_indicative"] = "scène non calibrée (pas de vitesse)"
+    elif verified:
+        reasons["speeding"] = None
+        reasons["speeding_indicative"] = "calibration vérifiée : excès réels à la place"
+    else:
+        reasons["speeding"] = "calibration non vérifiée : vitesses indicatives seulement"
+        reasons["speeding_indicative"] = (None if speed.get("unverified_alerts", "indicative") != "off"
+                                          else "alertes indicatives désactivées")
+    reasons["congestion"] = None if config.get("congestion") else "surveillance désactivée"
+    return reasons
+
+
 def summary_rows(analysis_id, vehicles, events, period_s=60, calibration_status=None):
     """Toutes les statistiques sous forme de lignes (dimension, clé, valeur).
 

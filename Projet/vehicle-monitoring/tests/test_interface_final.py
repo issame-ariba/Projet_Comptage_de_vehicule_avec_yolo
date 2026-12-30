@@ -42,11 +42,11 @@ def test_qualite_lue_depuis_quality_json(tmp_path):
 
 
 def test_preferences_persistees_et_vitesses_estimees():
-    # défaut masqué depuis le 26/12/2026 : pas de km/h tant que la calibration n'est pas validée
-    assert app_settings.load()["show_estimated_speeds"] is False
-    app_settings.save({"show_estimated_speeds": True, "layers": {"zones": False}, "x": 1})
+    # défaut affiché depuis le 30/12/2026 (masqué du 26 au 29/12) : km/h estimés marqués « * »
+    assert app_settings.load()["show_estimated_speeds"] is True
+    app_settings.save({"show_estimated_speeds": False, "layers": {"zones": False}, "x": 1})
     loaded = app_settings.load()
-    assert loaded["show_estimated_speeds"] is True and loaded["layers"]["zones"] is False
+    assert loaded["show_estimated_speeds"] is False and loaded["layers"]["zones"] is False
     assert "x" not in loaded and loaded["layers"]["boxes"] is True
     cfg = {"calibration": {"image_points": []}, "speed": {"calibration_status": "unverified",
                                                           "show_unverified_kmh": False}}
@@ -186,9 +186,11 @@ def test_navigation_laterale(app):
     assert app._current_page() == "explain"
 
 
-def test_vitesses_masquees_par_defaut(app):
-    """Exigence du 26/12/2026 : tant que la calibration n'est pas validée, les km/h
-    sont masqués par défaut (avant : estimations affichées avec « * »)."""
+def test_vitesses_masquees_si_option_decochee(app):
+    """Option « Afficher les vitesses estimées » décochée (défaut du 26 au 29/12/2026) :
+    tant que la calibration n'est pas validée, les km/h sont masqués."""
+    app.settings_page.show_est.set(False)
+    app.settings_page.save_display()
     app.start_analysis()
     assert _pump(app, lambda: _done(app))
     speeds = [v for i in app.vehicle_tree.get_children()
@@ -197,11 +199,10 @@ def test_vitesses_masquees_par_defaut(app):
     assert "non validée" in app.speed_note.get() and "masquées" in app.speed_note.get()
 
 
-def test_vitesses_estimees_affichees_seulement_sur_demande(app):
-    """Option explicite (page Paramètres) : estimations affichées, toujours marquées
-    « * », jamais présentées comme calibrées."""
-    app.settings_page.show_est.set(True)
-    app.settings_page.save_display()
+def test_vitesses_estimees_affichees_par_defaut(app):
+    """Défaut depuis le 30/12/2026 : estimations affichées, toujours marquées « * »,
+    jamais présentées comme calibrées."""
+    assert app.settings_page.show_est.get() is True
     app.start_analysis()
     assert _pump(app, lambda: _done(app))
     speeds = [v for i in app.vehicle_tree.get_children()
@@ -296,7 +297,7 @@ def test_tableau_de_bord_kpis(app):
     app.show_page("dashboard")
     assert app.dash_counted[0].get() == "2"
     assert app.dash_alerts[0].get() != "—"
-    assert app.dash_speed_mean[0].get() == "masquée"             # calibration non validée
+    assert app.dash_speed_mean[0].get().startswith("~")           # estimation (non validée)
     assert len(app.recent_tree.get_children()) == 1
 
 

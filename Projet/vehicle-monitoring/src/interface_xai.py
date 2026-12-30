@@ -83,78 +83,204 @@ def _analysis_label(a):
     return f"{a['id']} — {Path(a['video_path']).name} ({a['status']})"
 
 
+SUGGESTIONS = ("Combien de véhicules ont été comptés ?", "Quelles alertes ont été générées ?",
+               "Fais le bilan de la scène.", "Quelle est la règle du feu rouge ?")
+WELCOME = ("Bonjour ! Je réponds aux questions sur le système, ses règles et les résultats réels "
+           "enregistrés. Les chiffres viennent toujours de la base de l'analyse choisie, jamais "
+           "d'un modèle de langage, et chaque réponse cite ses sources. Les alertes sont des "
+           "alertes POTENTIELLES, à vérifier par un humain.\n\n"
+           "Exemples : « Combien de véhicules ont été comptés ? », « Pourquoi le véhicule ID 7 "
+           "a-t-il reçu une alerte ? », « Quelle est la règle du feu rouge ? ».")
+USER_BG, BOT_BG = "#0f3341", "#131f33"
+
+
+def _configure_chat_tags(text, fonts):
+    """Styles de la conversation (bulles, titres, sources) dans un tk.Text."""
+    family = fonts.body[0]
+    text.configure(font=(family, 10), padx=16, pady=12, spacing1=1, spacing3=1, cursor="arrow")
+    text.tag_configure("who_user", foreground="#67e8f9", font=(family, 9, "bold"), justify="right",
+                       spacing1=14, rmargin=14)
+    text.tag_configure("who_bot", foreground="#a5b4fc", font=(family, 9, "bold"), spacing1=14,
+                       lmargin1=6)
+    text.tag_configure("user", background=USER_BG, foreground=theme.TEXT, font=(family, 10),
+                       lmargin1=260, lmargin2=260, rmargin=14, justify="left", spacing1=6, spacing3=6)
+    text.tag_configure("bot", background=BOT_BG, foreground=theme.TEXT, lmargin1=6, lmargin2=6,
+                       rmargin=120)
+    for tag in ("user", "bot"):                 # marges hors bulle : couleur du panneau
+        try:
+            text.tag_configure(tag, lmargincolor=theme.PANEL, rmargincolor=theme.PANEL)
+        except tk.TclError:
+            pass                                # Tk < 8.6.6 : bulles pleine largeur
+    text.tag_configure("section", foreground=theme.ACCENT, font=(family, 11, "bold"), spacing1=10,
+                       spacing3=4)
+    text.tag_configure("title", foreground="#ffffff", font=(family, 10, "bold"), spacing1=6)
+    text.tag_configure("sub", foreground="#c4b5fd", font=(family, 10, "bold"), spacing1=6)
+    text.tag_configure("bullet", lmargin1=22, lmargin2=34)
+    text.tag_configure("source", foreground=theme.MUTED, font=(family, 8))
+    text.tag_configure("limit", foreground="#94a3b8", lmargin1=22, lmargin2=34, font=(family, 9))
+    text.tag_configure("note", foreground="#fbbf24")
+    text.tag_configure("muted", foreground=theme.MUTED, font=(family, 9))
+    text.tag_configure("typing", foreground=theme.MUTED, font=(family, 10, "italic"), lmargin1=6)
+
+
+def _insert_reply(text, reply):
+    """Insère une réponse de ``assistant.Reply.render()`` avec une mise en forme lisible
+    (le contenu n'est pas modifié : seule la présentation change)."""
+    lines = reply.replace("**", "").replace("`", "").splitlines()   # Markdown des passages cités
+    for i, line in enumerate(lines):
+        prev = lines[i - 1].strip() if i else ""
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        stripped = line.strip()
+        if stripped and set(stripped) == {"="}:
+            continue                                   # soulignement d'un titre
+        tags = ["bot"]
+        source = ""
+        if stripped.startswith(("1. FAITS", "2. RÈGLES", "Documentation indexée")):
+            tags.append("section")
+        elif nxt.strip() and set(nxt.strip()) == {"="}:
+            tags.append("title")
+        elif stripped.startswith(("Information non enregistrée", "Mode recherche documentaire")):
+            tags.append("note")
+        elif stripped.startswith("Données utilisées"):
+            tags.append("muted")
+        elif line.startswith("  •"):
+            tags.append("bullet")
+            if stripped.endswith("]") and "  [" in line:
+                line, source = line.rsplit("  [", 1)
+                source = "  [" + source
+        elif line.startswith("  -"):
+            tags.append("limit")
+        elif stripped.endswith(" :") and not prev and not line.startswith(" ") and len(stripped) < 40:
+            tags.append("sub")
+        text.insert("end", line, tuple(tags))
+        if source:
+            text.insert("end", source, ("bot", "bullet", "source"))
+        text.insert("end", "\n", ("bot",))
+
+
 # ======================================================================
 class AssistantTab:
+    """Page de l'assistant (refonte visuelle du 30/12/2026) : conversation à bulles,
+    suggestions de questions et zone de saisie, pour tous les rôles. L'indexation des
+    documents est dans la page « Indexation RAG » (``IndexPage``), réservée à
+    l'administrateur (demande du professeur, 30/12/2026) ; ici, seulement l'état de
+    l'index en lecture. Le moteur (assistant.ask, index RAG) ne change pas."""
+
     def __init__(self, app):
         self.app = app
         self.index = None
+        self.index_error = None
+        self.index_page = None          # IndexPage, construite seulement pour l'administrateur
         self.worker = _Worker(app)
         tab = app._page("assistant", "Assistant RAG",
-                        "Questions sur le système, ses règles et les résultats réels enregistrés. "
-                        "Chaque réponse cite ses sources (documents indexés, données de la base) ; "
-                        "rien n'est inventé.")
+                        "Assistant IA du système : questions sur les règles et sur les résultats "
+                        "réels enregistrés. Chaque réponse cite ses sources ; rien n'est inventé.")
         self.frame = tab
+        fonts = app.fonts
+        self.clear_button = app._button(tab.actions, "Nouvelle conversation", self.clear_conversation,
+                                        "refresh", style="Ghost.TButton")
+        self.clear_button.pack(side="left")
 
-        top = app._card(tab, padding=(14, 10))
-        top.outer.pack(fill="x")
-        ttk.Label(top, text="Question :", style="Panel.TLabel").pack(side="left")
-        self.question_var = tk.StringVar()
-        entry = ttk.Entry(top, textvariable=self.question_var, width=70)
-        entry.pack(side="left", padx=4, fill="x", expand=True)
-        entry.bind("<Return>", lambda e: self.ask())
-        self.ask_button = ttk.Button(top, text="Poser la question", style="Accent.TButton",
-                                     command=self.ask)
-        self.ask_button.pack(side="left", padx=4)
-        opts = ttk.Frame(tab, padding=(0, 8))
-        opts.pack(fill="x")
-        ttk.Label(opts, text="Documents :").pack(side="left")
-        self.category = ttk.Combobox(opts, state="readonly", width=20, values=list(CATEGORY_CHOICES))
-        self.category.current(0)
-        self.category.pack(side="left", padx=4)
-        ttk.Label(opts, text="Analyse interrogée :").pack(side="left", padx=(12, 0))
-        self.analysis = ttk.Combobox(opts, state="readonly", width=36, values=[LATEST])
-        self.analysis.current(0)
-        self.analysis.pack(side="left", padx=4)
-        self.mode_var = tk.StringVar()
-        ttk.Label(opts, textvariable=self.mode_var, style="PageMuted.TLabel").pack(side="right")
+        main = ttk.Frame(tab)
+        main.pack(fill="both", expand=True)
 
-        body = ttk.Frame(tab)
-        body.pack(fill="both", expand=True)
-        side_outer = ttk.Frame(body, width=500)
-        side_outer.pack(side="right", fill="y", padx=(10, 0))
-        side_outer.pack_propagate(False)
-        answer = app._card(body, "Réponse", padding=(14, 10))
-        answer.outer.pack(side="left", fill="both", expand=True)
-        f, self.answer_text = _text_widget(answer)
-        f.pack(fill="both", expand=True)
-        side = app._card(side_outer, "Sources documentaires indexées", padding=(14, 10))
-        side.outer.pack(fill="both", expand=True)
-        f, self.sources_tree = app._tree(side, [("doc", "Document"), ("cat", "Catégorie"),
-                                                ("status", "Statut"), ("n", "Passages")],
-                                         [200, 95, 95, 60], 14)
-        f.pack(fill="both", expand=True, pady=4)
-        self.index_var = tk.StringVar(value="Index : non chargé")
-        ttk.Label(side, textvariable=self.index_var, style="Panel.TLabel", wraplength=450,
+        # ---- état de la base de connaissances (lecture seule)
+        info = ttk.Frame(main)
+        info.pack(fill="x", pady=(0, 8))
+        self.kb_var = tk.StringVar(value="Base de connaissances : non chargée")
+        ttk.Label(info, textvariable=self.kb_var, style="PageMuted.TLabel", wraplength=1100,
                   justify="left").pack(anchor="w")
-        row = ttk.Frame(side, style="Panel.TFrame")
-        row.pack(fill="x", pady=4)
-        self.build_button = ttk.Button(row, text="Construire / mettre à jour l'index",
-                                       command=self.build_index)
-        self.build_button.pack(side="left", padx=2)
-        ttk.Button(row, text="Ouvrir le document", command=self.open_document).pack(side="left", padx=2)
-        _set_text(self.answer_text,
-                  "Exemples de questions :\n"
-                  "  • sur les résultats de l'analyse choisie : « Combien de véhicules ont été "
-                  "comptés ? », « Quelles catégories ont été détectées ? », « Quelles alertes ont "
-                  "été générées ? », « Fais le bilan de la scène. » ;\n"
-                  "  • sur un véhicule ou un événement : « Pourquoi le véhicule ID 7 a-t-il reçu "
-                  "une alerte ? » ;\n"
-                  "  • sur les règles et le fonctionnement : « Quelle est la règle du feu rouge ? ».\n\n"
-                  "Les chiffres viennent toujours de la base de l'analyse (jamais d'un modèle de "
-                  "langage) ; les documents indexés servent à citer les règles. "
-                  "Les alertes sont des alertes POTENTIELLES, à "
-                  "vérifier par un humain.")
+        self.mode_var = tk.StringVar()
+        ttk.Label(info, textvariable=self.mode_var, style="PageMuted.TLabel", wraplength=1100,
+                  justify="left").pack(anchor="w")
+
+        # ---- conversation
+        chat = app._card(main, padding=0)
+        chat.outer.pack(fill="both", expand=True)
+        f, self.answer_text = _text_widget(chat)
+        f.pack(fill="both", expand=True)
+        _configure_chat_tags(self.answer_text, fonts)
+
+        # ---- suggestions
+        chips = ttk.Frame(main)
+        chips.pack(fill="x", pady=(8, 0))
+        ttk.Label(chips, text="Suggestions :", style="PageMuted.TLabel").pack(side="left", padx=(0, 6))
+        self.suggestion_buttons = []
+        for q in SUGGESTIONS:
+            b = tk.Button(chips, text=q, command=lambda q=q: self.ask_suggestion(q), bg=theme.PANEL_2,
+                          fg="#cbd5e1", activebackground=theme.HOVER, activeforeground=theme.ACCENT,
+                          relief="flat", bd=0, padx=10, pady=4, cursor="hand2", font=fonts.small,
+                          highlightthickness=1, highlightbackground=theme.BORDER)
+            b.pack(side="left", padx=3)
+            self.suggestion_buttons.append(b)
+
+        # ---- zone de saisie
+        composer = app._card(main, padding=(12, 10))
+        composer.outer.pack(fill="x", pady=(8, 0))
+        row = ttk.Frame(composer, style="Panel.TFrame")
+        row.pack(fill="x")
+        self.question_var = tk.StringVar()
+        entry = ttk.Entry(row, textvariable=self.question_var, font=(fonts.body[0], 11))
+        entry.pack(side="left", fill="x", expand=True, ipady=6)
+        entry.bind("<Return>", lambda e: self.ask())
+        self.entry = entry
+        self.ask_button = app._button(row, "Envoyer", self.ask, "send", style="Accent.TButton")
+        self.ask_button.pack(side="left", padx=(8, 0), ipady=3)
+        opts = ttk.Frame(composer, style="Panel.TFrame")
+        opts.pack(fill="x", pady=(8, 0))
+        ttk.Label(opts, text="Documents", style="Muted.TLabel").pack(side="left")
+        self.category = ttk.Combobox(opts, state="readonly", width=18, values=list(CATEGORY_CHOICES))
+        self.category.current(0)
+        self.category.pack(side="left", padx=(6, 14))
+        ttk.Label(opts, text="Analyse interrogée", style="Muted.TLabel").pack(side="left")
+        self.analysis = ttk.Combobox(opts, state="readonly", width=34, values=[LATEST])
+        self.analysis.current(0)
+        self.analysis.pack(side="left", padx=(6, 0))
+        ttk.Label(opts, text="Entrée pour envoyer", style="Muted.TLabel").pack(side="right")
+
+        self.clear_conversation()
         self.load_index()
+
+    # ---------------------------------------------------------------- conversation
+    def clear_conversation(self):
+        t = self.answer_text
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.insert("end", "Assistant\n", ("who_bot",))
+        t.insert("end", WELCOME + "\n", ("bot",))
+        t.configure(state="disabled")
+        if hasattr(self, "last_reply"):
+            del self.last_reply
+
+    def _append_user(self, question):
+        t = self.answer_text
+        t.configure(state="normal")
+        t.insert("end", "\nVous\n", ("who_user",))
+        t.insert("end", question + "\n", ("user",))
+        t.insert("end", "\nAssistant\n", ("who_bot",))
+        t.mark_set("typing_start", "end-1c")
+        t.mark_gravity("typing_start", "left")
+        t.insert("end", "Recherche en cours…\n", ("typing",))
+        t.configure(state="disabled")
+        t.see("end")
+
+    def _append_answer(self, content, error=False):
+        t = self.answer_text
+        t.configure(state="normal")
+        try:
+            t.delete("typing_start", "end-1c")
+        except tk.TclError:
+            pass
+        if error:
+            t.insert("end", content + "\n", ("bot", "note"))
+        else:
+            _insert_reply(t, content)
+        t.configure(state="disabled")
+        t.see("end")
+
+    def ask_suggestion(self, question):
+        self.question_var.set(question)
+        self.ask()
 
     # ---------------------------------------------------------------- index
     def _rag_cfg(self):
@@ -174,59 +300,51 @@ class AssistantTab:
             return
         self._update_mode(rag_cfg)
         try:
-            self.index = rag.RagIndex.load(rag_cfg, PROJECT_ROOT)
+            self.index, self.index_error = rag.RagIndex.load(rag_cfg, PROJECT_ROOT), None
         except rag.RagError as exc:
-            self.index = None
-            self.index_var.set(f"Index : {exc}")
-            self.sources_tree.delete(*self.sources_tree.get_children())
-            return
+            self.index, self.index_error = None, str(exc)
         self.refresh_sources()
 
     def refresh_sources(self):
-        self.sources_tree.delete(*self.sources_tree.get_children())
+        """Met à jour l'état affiché dans l'assistant et, pour l'administrateur, la page
+        « Indexation RAG »."""
         if self.index is None:
-            return
-        meta = self.index.store.meta
-        for d in meta["documents"]:
-            self.sources_tree.insert("", "end", iid=d["path"], values=(
-                d["path"], rag.CATEGORY_SHORT[d["category"]], d["status"], d["chunks"]))
-        for m in meta.get("missing", []):
-            self.sources_tree.insert("", "end", values=(m["path"], rag.CATEGORY_SHORT[m["category"]],
-                                                        "absent", 0))
-        cats = meta["by_category"]
-        self.index_var.set(
-            f"Index du {meta['created_at'].replace('T', ' ')} : {meta['chunk_count']} passages "
-            f"(technique {cats['technique']}, réglementaire {cats['reglementaire']}, "
-            f"pédagogique {cats['pedagogique']})."
-            + ("" if cats["reglementaire"] else " Aucun document réglementaire indexé."))
+            who = ("construisez-le dans la page « Indexation RAG »." if self.app.allowed(auth.RAG_REBUILD)
+                   else "demandez à un administrateur de le construire (page « Indexation RAG »).")
+            self.kb_var.set(f"Base de connaissances indisponible ({self.index_error or 'index non chargé'}) : "
+                            + who)
+        else:
+            meta = self.index.store.meta
+            cats = meta["by_category"]
+            self.kb_var.set(
+                f"Base de connaissances : {meta['chunk_count']} passages indexés "
+                f"(index du {meta['created_at'].replace('T', ' ')[:16]}) — technique {cats['technique']}, "
+                f"réglementaire {cats['reglementaire']}, pédagogique {cats['pedagogique']}. "
+                "Mise à jour réservée à l'administrateur.")
+        if self.index_page is not None:
+            self.index_page.refresh()
 
     def build_index(self):
+        """Reconstruit l'index documentaire : action réservée à l'administrateur
+        (contrôle qui fait foi, même si la fonction est appelée directement)."""
         if not self.app.require(auth.RAG_REBUILD):
             return
         rag_cfg = self._rag_cfg()
-        if rag_cfg is None or self.worker.busy():
+        if rag_cfg is None or self.worker.busy() or self.index_page is None:
             return
-        self.build_button.configure(state="disabled")
-        self.index_var.set("Construction de l'index en cours…")
+        page = self.index_page
+        page.build_button.configure(state="disabled")
+        page.index_var.set("Construction de l'index en cours…")
 
         def done(result, error):
-            self.build_button.configure(state="normal")
+            page.build_button.configure(state="normal")
             if error is not None:
-                self.index_var.set(f"Échec de la construction : {error}")
+                page.index_var.set(f"Échec de la construction : {error}")
                 return
-            self.index = result
+            self.index, self.index_error = result, None
             self.refresh_sources()
             self.app.status_var.set("Index documentaire reconstruit.")
         self.worker.start(lambda: rag.RagIndex.build(rag_cfg, PROJECT_ROOT), done)
-
-    def open_document(self):
-        sel = self.sources_tree.selection()
-        if not sel:
-            messagebox.showinfo("Sources", "Sélectionnez d'abord un document.")
-            return
-        path = PROJECT_ROOT / self.sources_tree.item(sel[0], "values")[0]
-        if path.exists():
-            self.app._open_path(path)
 
     # ---------------------------------------------------------------- question
     def refresh_analyses(self, analyses):
@@ -252,7 +370,8 @@ class AssistantTab:
         categories = CATEGORY_CHOICES[self.category.get()]
         index = self.index
         self.ask_button.configure(state="disabled")
-        _set_text(self.answer_text, "Recherche en cours…")
+        self.question_var.set("")
+        self._append_user(question)
 
         def work():
             generator = rag.make_generator(rag_cfg)
@@ -266,10 +385,10 @@ class AssistantTab:
         def done(reply, error):
             self.ask_button.configure(state="normal")
             if error is not None:
-                _set_text(self.answer_text, f"Erreur : {error}")
+                self._append_answer(f"Erreur : {error}", error=True)
                 return
             self.last_reply = reply
-            _set_text(self.answer_text, reply.render())
+            self._append_answer(reply.render())
         self.worker.start(work, done)
 
     def cancel(self):
@@ -285,6 +404,89 @@ class _Filtered:
     def relevant(self, query, k=None, categories=None):
         return self._index.relevant(query, k, categories or self._categories)
 
+
+# ======================================================================
+class IndexPage:
+    """Page « Indexation RAG » (administrateur seulement, 30/12/2026) : documents
+    indexés, passages par catégorie, construction / mise à jour de l'index utilisé par
+    l'assistant. Construite seulement si la session a la permission ``RAG_REBUILD``."""
+
+    def __init__(self, app, assistant_tab):
+        self.app, self.assistant = app, assistant_tab
+        fonts = app.fonts
+        page = app._page("indexing", "Indexation RAG",
+                         "Réservé à l'administrateur : documents de la base de connaissances et "
+                         "construction de l'index utilisé par l'Assistant RAG.")
+        self.frame = page
+        self.build_button = app._button(page.actions, "Construire / mettre à jour l'index",
+                                        assistant_tab.build_index, "refresh", style="Accent.TButton")
+        self.build_button.pack(side="left")
+
+        card = app._card(page, "Base de connaissances", padding=(14, 12))
+        card.outer.pack(fill="both", expand=True)
+        ttk.Label(card, textvariable=assistant_tab.mode_var, style="Muted.TLabel", wraplength=1000,
+                  justify="left").pack(anchor="w")
+        stats = ttk.Frame(card, style="Panel.TFrame")
+        stats.pack(fill="x", pady=(10, 6))
+        self.kb_counts = {}
+        for col, (key, title) in enumerate((("technique", "Technique"), ("reglementaire", "Réglementaire"),
+                                            ("pedagogique", "Pédagogique"))):
+            box = tk.Frame(stats, bg=theme.PANEL_2, highlightthickness=1, highlightbackground=theme.BORDER)
+            box.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+            stats.columnconfigure(col, weight=1, uniform="kb")
+            var = tk.StringVar(value="—")
+            tk.Label(box, textvariable=var, bg=theme.PANEL_2, fg=theme.TEXT,
+                     font=(fonts.kpi[0], 18, "bold")).pack(anchor="w", padx=12, pady=(8, 0))
+            tk.Label(box, text=f"PASSAGES {title.upper()}", bg=theme.PANEL_2, fg=theme.MUTED,
+                     font=(fonts.small[0], 8)).pack(anchor="w", padx=12, pady=(0, 8))
+            self.kb_counts[key] = var
+        f, self.sources_tree = app._tree(card, [("doc", "Document"), ("cat", "Catégorie"),
+                                                ("status", "Statut"), ("n", "Passages")],
+                                         [520, 130, 110, 90], 14)
+        f.pack(fill="both", expand=True, pady=(10, 6))
+        self.index_var = tk.StringVar(value="Index : non chargé")
+        ttk.Label(card, textvariable=self.index_var, style="Panel.TLabel", wraplength=1000,
+                  justify="left").pack(anchor="w")
+        row = ttk.Frame(card, style="Panel.TFrame")
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Button(row, text="Ouvrir le document", style="Ghost.TButton",
+                   command=self.open_document).pack(side="left")
+        assistant_tab.index_page = self
+        self.refresh()
+
+    def refresh(self):
+        index = self.assistant.index
+        self.sources_tree.delete(*self.sources_tree.get_children())
+        if index is None:
+            self.index_var.set(f"Index : {self.assistant.index_error or 'non chargé'}")
+            for var in self.kb_counts.values():
+                var.set("—")
+            return
+        meta = index.store.meta
+        for d in meta["documents"]:
+            self.sources_tree.insert("", "end", iid=d["path"], values=(
+                d["path"], rag.CATEGORY_SHORT[d["category"]], d["status"], d["chunks"]))
+        for m in meta.get("missing", []):
+            self.sources_tree.insert("", "end", values=(m["path"], rag.CATEGORY_SHORT[m["category"]],
+                                                        "absent", 0))
+        self.app._stripe(self.sources_tree)
+        cats = meta["by_category"]
+        for key, var in self.kb_counts.items():
+            var.set(str(cats.get(key, 0)))
+        self.index_var.set(
+            f"Index du {meta['created_at'].replace('T', ' ')} : {meta['chunk_count']} passages "
+            f"(technique {cats['technique']}, réglementaire {cats['reglementaire']}, "
+            f"pédagogique {cats['pedagogique']})."
+            + ("" if cats["reglementaire"] else " Aucun document réglementaire indexé."))
+
+    def open_document(self):
+        sel = self.sources_tree.selection()
+        if not sel:
+            messagebox.showinfo("Sources", "Sélectionnez d'abord un document.")
+            return
+        path = PROJECT_ROOT / self.sources_tree.item(sel[0], "values")[0]
+        if path.exists():
+            self.app._open_path(path)
 
 # ======================================================================
 class ExplainTab:

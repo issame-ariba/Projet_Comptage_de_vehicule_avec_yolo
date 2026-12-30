@@ -17,8 +17,11 @@ Lancement (depuis la racine du projet) :
     python -m src.main --video videos/input/demo.mp4 --headless [--config config.json]
 """
 import argparse
+import gc
+import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -240,6 +243,7 @@ class AnalysisSession:
         model_path = resolve_path(self.cfg["model_path"])
         if not model_path.exists():
             raise AnalysisError(f"Modèle YOLO absent : {model_path}")
+        WARMUP.wait(WARMUP_TIMEOUT_S)          # préchauffage en cours : on ne charge pas torch deux fois
         from .detection import VehicleDetector   # import tardif (charge torch)
         # Un détecteur neuf par analyse : ByteTrack (persist=True) garde sinon
         # les pistes de la vidéo précédente.
@@ -1066,6 +1070,85 @@ def _wrong_way_capture(img, event):
 
 
 # ----------------------------------------------------------------------
+# Préchauffage de la détection (30/12/2026).
+# Mesuré sur ce PC : à froid, la première image d'une analyse attend ~16 s
+# (import de torch ~7 s, puis initialisation de CUDA à la première inférence ~8,6 s).
+# Ces coûts sont payés une fois par processus : après un préchauffage, un détecteur
+# NEUF traite sa première image en ~0,26 s. L'interface lance donc ce préchauffage
+# en arrière-plan dès l'ouverture de la page de connexion. Chaque analyse garde son
+# propre VehicleDetector (pistes ByteTrack remises à zéro).
+WARMUP_TIMEOUT_S = 180
+
+
+class DetectionWarmup:
+    def __init__(self):
+        self.done = threading.Event()
+        self.thread = None
+        self.model_path = None
+        self.seconds = None
+        self.error = None
+
+    def start(self, model_path):
+        """Lance le préchauffage (une seule fois). À appeler depuis le thread principal."""
+        if self.thread is not None:
+            return False
+        path = resolve_path(model_path)
+        self.model_path = path
+        if not path.exists():
+            self.error = f"modèle absent : {path}"
+            self.done.set()
+            return False
+        gc.collect()        # déchets Tk libérés dans le thread principal, pas dans le préchauffage
+        self.thread = threading.Thread(target=self._run, args=(path,), name="prechauffage", daemon=True)
+        self.thread.start()
+        return True
+
+    def _run(self, path):
+        # Pas de ramasse-miettes automatique pendant le préchauffage : il pourrait sinon
+        # détruire des objets Tk dans ce thread (« main thread is not in main loop »).
+        # Les gc.collect() explicites du thread principal fonctionnent toujours.
+        start = time.perf_counter()
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            import numpy as np
+            from ultralytics import YOLO
+            YOLO(str(path)).predict(np.zeros((720, 1280, 3), np.uint8), verbose=False)
+        except Exception as exc:  # le préchauffage est facultatif : l'analyse chargera le modèle
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.seconds = time.perf_counter() - start
+            if was_enabled:
+                gc.enable()
+            logging.getLogger("traffic_app").info(
+                "Préchauffage de la détection : %.1f s%s", self.seconds,
+                f" (échec : {self.error})" if self.error else "")
+            self.done.set()
+
+    def wait(self, timeout=None):
+        """True si aucun préchauffage n'est en cours (ou s'il est fini)."""
+        if self.thread is None:
+            return True
+        return self.done.wait(timeout)
+
+
+WARMUP = DetectionWarmup()
+
+
+def warmup_model_path(config_path):
+    """Modèle que la prochaine analyse utilisera : choix de la page Paramètres, sinon
+    celui de la configuration."""
+    from . import app_settings
+    chosen = app_settings.load().get("detection_model")
+    if chosen and resolve_path(chosen).exists():
+        return chosen
+    try:
+        return load_config(config_path)["model_path"]
+    except ConfigError:
+        return "models/best.pt"
+
+
+# ----------------------------------------------------------------------
 def main(argv=None):
     p = argparse.ArgumentParser(description="Surveillance du trafic : analyse intégrée.")
     p.add_argument("--video", help="Vidéo à analyser (sinon l'interface s'ouvre).")
@@ -1077,6 +1160,7 @@ def main(argv=None):
 
     if not args.headless:
         from .interface import launch
+        WARMUP.start(warmup_model_path(args.config))   # pendant la saisie du mot de passe
         launch(config_path=args.config, video_path=args.video)
         return 0
     if not args.video:

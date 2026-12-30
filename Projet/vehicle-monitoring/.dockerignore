@@ -1,0 +1,19 @@
+# Ce qui n'entre jamais dans l'image : lourd, local ou secret
+.git/
+.venv*/
+**/__pycache__/
+.pytest_cache/
+.ultralytics/
+results/
+videos/
+data/
+dataset/
+mlflow/
+docs/captures/
+docs/audit_fiabilite_25122026/
+tests/
+models/externe/
+configs/local/
+*.db
+.env
+.dvc/

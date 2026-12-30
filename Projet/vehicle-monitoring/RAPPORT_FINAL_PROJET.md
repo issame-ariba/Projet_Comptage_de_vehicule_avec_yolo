@@ -679,7 +679,7 @@ Le jeu de test compte 66 images tirées des 6 vidéos de test. Il contient
 motorbike 15, truck 104, bicycle 7. Les 181 zones de véhicules trop lointains
 ou ambigus sont ignorées.
 
-Ces boîtes viennent d'une **revue visuelle faite par Claude** à partir de
+Ces boîtes viennent d'une **revue visuelle faite par un assistant d'IA** à partir de
 propositions de modèles (`docs/verification_categories/verite_test_v2.json`).
 Elles doivent être relues par un humain avant toute conclusion définitive.
 
@@ -890,7 +890,7 @@ véhicules à Cuttack, avec des erreurs, § 13.4).
 ### 13.11 Limites restantes
 
 - La vérité du jeu de test et les classes des images vidéo d'entraînement ont
-  été **revues par Claude**, pas par un humain : une relecture humaine est
+  été **revues par un assistant d'IA**, pas par un humain : une relecture humaine est
   nécessaire.
 - Le modèle 5 classes est expérimental : doubles sur les véhicules longs,
   faux positifs au seuil 0,1, et seulement 207 boîtes de vélos et 7 vélos en
@@ -957,7 +957,7 @@ aucun push, `best.pt` inchangé (SHA-256 `e523a0a4…bc1f`, vérifié).*
 ### 14.1 Méthode
 
 - **Référence de comptage** (`docs/verification_comptage/franchissements_reference.json`) :
-  175 franchissements relevés par Claude sur 7 scènes, à partir du balayage de
+  175 franchissements relevés par un assistant d'IA sur 7 scènes, à partir du balayage de
   la ligne (rangée de pixels empilée dans le temps) et de vues recadrées :
   3 scènes de **validation** (parking, Tampere, Jiangsu : 45 franchissements)
   pour régler les paramètres, 4 scènes de **test** (A40, Ramsum, Tioumen,
@@ -1130,7 +1130,7 @@ de test seulement.
   810 s puis 902 s). Aucune différence de vitesse n'est démontrée : les deux
   modèles tournent à environ 22–27 img/s sur la RTX 4060 du poste.
 - **Biais de la vérité « image »** : les boîtes de test viennent de
-  propositions **yolo11n** revues par Claude ; elles avantagent yolo11n et ne
+  propositions **yolo11n** revues par un assistant d'IA ; elles avantagent yolo11n et ne
   sont pas certifiées (§ 13.3, protocole § 4).
 - **Classes trop rares pour conclure** : bicycle (7 objets de test, 207 boîtes
   d'entraînement, 21 de validation, 1 seul franchissement de référence),
@@ -1174,7 +1174,7 @@ de test seulement.
 
 ### 14.8 Limites restantes
 
-- Référence de comptage et vérité « image » : propositions de Claude, à
+- Référence de comptage et vérité « image » : propositions d'un assistant d'IA, à
   valider par des humains (`docs/PROTOCOLE_VALIDATION_HUMAINE.md`).
 - Doubles du modèle 5 classes sur les véhicules longs (6 en test) et du
   camion articulé de Jiangsu (`best.pt`) : non corrigés faute de cas de
@@ -1221,7 +1221,7 @@ Toutes les bases et sorties étaient temporaires. Aucun poids n'a été modifié
 
 Aucune exception n'a été relevée.
 
-**Comptage.** La référence a été relevée à l'aveugle par Claude, sans prédictions affichées, sur les 4 vidéos de test (128 passages). Elle reste **provisoire**, faute de validation humaine.
+**Comptage.** La référence a été relevée à l'aveugle par un assistant d'IA, sans prédictions affichées, sur les 4 vidéos de test (128 passages). Elle reste **provisoire**, faute de validation humaine.
 
 | Modèle | Retrouvés | Manqués | Faux positifs | Doublons | Classe | Sens |
 |---|---|---|---|---|---|---|

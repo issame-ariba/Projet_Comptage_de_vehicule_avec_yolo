@@ -3,7 +3,7 @@
 Cet audit porte sur le projet après le commit `5ef765b` et les corrections R3/E1, qui ne sont pas encore commitées.
 Tous les essais ont utilisé des bases et des dossiers temporaires : l'historique réel n'a pas été modifié et les poids des modèles non plus.
 
-> **Résultats provisoires.** La référence de comptage ci-dessous a été relevée par Claude, qui avait aussi produit
+> **Résultats provisoires.** La référence de comptage ci-dessous a été relevée par un assistant d'IA, qui avait aussi produit
 > l'ancienne référence. Il ne s'agit donc pas d'une annotation humaine indépendante. Elle a été relevée sans afficher
 > aucune prédiction ni l'ancienne référence. Les passages à faire vérifier par une personne sont listés au § 6.
 

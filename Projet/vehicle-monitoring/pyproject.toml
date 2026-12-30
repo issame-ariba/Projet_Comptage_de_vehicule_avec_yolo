@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "comptage-vehicules"
+dynamic = ["version"]
+description = "Détection, suivi et comptage de véhicules avec YOLO"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "ultralytics==8.4.197",
+    "opencv-python",
+    "numpy",
+    "lap",
+    "PyYAML",
+    "pillow",
+    "matplotlib",
+    "pypdf",
+    "requests",
+    "argon2-cffi",
+]
+
+[project.optional-dependencies]
+api = ["fastapi==0.141.1", "uvicorn[standard]==0.54.0", "python-multipart"]
+ui = ["streamlit==1.66.1"]
+mlops = ["mlflow==3.18.0", "dvc==3.67.1"]
+dev = ["pytest", "ruff", "httpx==0.28.1"]
+
+[project.scripts]
+comptage-vehicules = "src.main:main"
+
+[tool.setuptools]
+py-modules = ["config"]
+
+[tool.setuptools.dynamic]
+version = {attr = "src.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["src*", "api*"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

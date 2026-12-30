@@ -1,5 +1,5 @@
 {
- "_description": "Revue visuelle des 66 images de test (6 vidéos jamais utilisées à l'entraînement) faite par Claude pour le membre 4 le 24/12/2026 : classe de chaque proposition yolo11n COCO (modèle tiers), rejets, véhicules manqués ajoutés, zones ignorées (autre). À faire vérifier par un humain avant toute conclusion définitive.",
+ "_description": "Revue visuelle des 66 images de test (6 vidéos jamais utilisées à l'entraînement) faite par un assistant d'IA pour le membre 4 le 24/12/2026 : classe de chaque proposition yolo11n COCO (modèle tiers), rejets, véhicules manqués ajoutés, zones ignorées (autre). À faire vérifier par un humain avant toute conclusion définitive.",
  "min_side_px": 16,
  "classes": [
   "bus",

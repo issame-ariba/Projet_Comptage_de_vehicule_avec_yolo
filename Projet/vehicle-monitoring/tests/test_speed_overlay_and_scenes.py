@@ -24,7 +24,7 @@ from src import explainability as xai
 from src.main import annotate, capture_image, speed_label, speed_limit_text, speed_status
 from src.scenes import Scene, SceneCatalogError, config_warning, load_scenes, scenes_for_video
 from src.tracking_count import VehicleTrackerCounter
-from src.violations import (SPEEDING, SPEEDING_INDICATIVE, SpeedSmoother, SpeedViolationRecorder,
+from src.violations import (SPEEDING_INDICATIVE, SpeedSmoother, SpeedViolationRecorder,
                             ViolationEvent, WrongWayDetector)
 
 CONFIGS = PROJECT_ROOT / "configs"

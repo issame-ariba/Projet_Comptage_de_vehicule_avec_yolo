@@ -1,0 +1,14 @@
+# Machine de déploiement : l'image publiée par la CI (tag v*), sans le code.
+# Lancer : docker compose pull && docker compose up -d
+services:
+  api:
+    image: ghcr.io/issame-ariba/comptage-vehicules:${VERSION:-v1.0.0}
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      VEHICULES_API_KEY: ${VEHICULES_API_KEY:?clé API obligatoire}
+      VEHICULES_ADMIN_KEY: ${VEHICULES_ADMIN_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./results:/app/results
+    restart: unless-stopped

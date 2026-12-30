@@ -37,7 +37,7 @@
   "mAP50_95": 0.265,
   "best_pt_mAP50": 0.09,
   "best_pt_mAP50_95": 0.057,
-  "verite": "docs/verification_categories/verite_test_v2.json (revue visuelle par Claude, à vérifier par un humain)"
+  "verite": "docs/verification_categories/verite_test_v2.json (revue visuelle par un assistant d'IA, à vérifier par un humain)"
  },
  "licences_donnees": "Roboflow CC BY 4.0 ; COCO val2017 images sous licences Flickr BY, BY-SA, BY-NC, BY-NC-SA, sans restriction connue, US Gov (ND exclues) ; vidéos du projet (CC0, CC BY, CC BY-SA, domaine public). Des images NC : usage non commercial uniquement."
 }

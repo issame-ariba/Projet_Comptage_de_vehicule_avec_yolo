@@ -1,5 +1,5 @@
 {
-  "_description": "Référence à l'aveugle (audit du 25/12/2026), relevée par Claude sur des balayages de ligne bruts et des planches d'images SANS aucune prédiction ni ancienne référence affichée. frame = image approximative du passage du centre du véhicule sur la ligne (±5 images), x = position approximative sur la ligne. Même annotateur que l'ancienne référence : résultats PROVISOIRES, à faire valider par une personne. sens : down = vers le bas de l'image, up = vers le haut.",
+  "_description": "Référence à l'aveugle (audit du 25/12/2026), relevée par un assistant d'IA sur des balayages de ligne bruts et des planches d'images SANS aucune prédiction ni ancienne référence affichée. frame = image approximative du passage du centre du véhicule sur la ligne (±5 images), x = position approximative sur la ligne. Même annotateur que l'ancienne référence : résultats PROVISOIRES, à faire valider par une personne. sens : down = vers le bas de l'image, up = vers le haut.",
   "scenes": {
     "autoroute_a40": {"fps": 30, "W": 1280, "franchissements": [
       {"frame": 48, "x": 270, "classe": "car", "sens": "down"},

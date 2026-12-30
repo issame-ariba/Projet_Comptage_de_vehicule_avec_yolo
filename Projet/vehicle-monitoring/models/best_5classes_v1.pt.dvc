@@ -1,0 +1,5 @@
+outs:
+- md5: 47acfac1cd9c560d74aacfe6bd5677fb
+  size: 5497178
+  hash: md5
+  path: best_5classes_v1.pt
