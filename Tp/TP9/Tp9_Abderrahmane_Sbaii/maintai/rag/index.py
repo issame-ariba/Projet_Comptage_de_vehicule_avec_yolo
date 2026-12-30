@@ -1,9 +1,4 @@
-"""L'index des documents : découper, calculer les vecteurs une fois, chercher par le sens.
 
-Usage : python -m maintai.rag.index                       (construit l'index de corpus/, 150 mots, chevauchement 30)
-        python -m maintai.rag.index --taille 60 --chevauchement 15
-        python -m maintai.rag.index --question "Que faire si la vibration dépasse 15 mm/s ?"
-"""
 import argparse
 import json
 import re
