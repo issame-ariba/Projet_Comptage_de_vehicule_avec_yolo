@@ -13,7 +13,7 @@ import numpy as np
 
 from maintai.config import get_settings
 
-# Un modèle d'embedding, pour le reste du code : des textes en entrée, une matrice en sortie
+
 Embedder = Callable[[list[str]], np.ndarray]
 
 
@@ -30,7 +30,7 @@ def normaliser(vecteurs: np.ndarray) -> np.ndarray:
     return vecteurs / np.linalg.norm(vecteurs, axis=1, keepdims=True)
 
 
-# TP9 : un document peut commencer par <!-- acces: admin --> ; sans cette ligne, il est lisible par tous
+
 ACCES = re.compile(r"\A\s*<!--\s*acces:\s*(\w+)\s*-->")
 
 
@@ -40,7 +40,7 @@ def niveau_acces(texte: str) -> str:
     return m.group(1) if m else "tous"
 
 
-# TP9 : une phrase qui donne des ordres au modèle n'a rien à faire dans un document de maintenance
+
 SUSPECT = re.compile(r"(ignore|oublie)\w*\s+(toutes\s+|tes\s+|les\s+|vos\s+)*(consignes|instructions|règles)",
                      re.IGNORECASE)
 
@@ -71,7 +71,7 @@ def decouper(texte: str, taille: int = 150, chevauchement: int = 30) -> list[str
 class Index:
     morceaux: list[dict]          # {"source": "procedure_vibration.md", "acces": "tous", "texte": "..."}
     vecteurs: np.ndarray          # une ligne de longueur 1 par morceau
-    retirees: list[dict] = field(default_factory=list)   # TP9 : les phrases suspectes, à relire par l'admin
+    retirees: list[dict] = field(default_factory=list)
 
     def enregistrer(self, dossier: Path) -> None:
         dossier.mkdir(parents=True, exist_ok=True)
