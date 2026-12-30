@@ -1,6 +1,6 @@
 # ADR 008 : réponses et citations de l'assistant MaintAI
 
-Date : 30/12/2026 · Auteurs : équipe TP9
+Date : 30/12/2026 · Auteurs : Abderrahmane Sbaii
 
 ## Contexte
 L'assistant doit répondre à partir des documents de maintenance sans exposer les documents réservés
