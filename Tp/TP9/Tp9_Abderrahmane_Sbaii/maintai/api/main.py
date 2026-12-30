@@ -1,4 +1,4 @@
-"""API MaintAI : le modèle de prédiction de panne et, depuis le TP9, l'assistant de maintenance.
+"""
 
 Lancement : uvicorn maintai.api.main:app --reload
 """
