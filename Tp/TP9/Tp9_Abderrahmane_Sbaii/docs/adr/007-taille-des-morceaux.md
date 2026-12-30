@@ -1,6 +1,6 @@
 # ADR 007 : taille des morceaux pour la recherche dans les documents
 
-Date : 06/12/2026 · Auteurs : solution de référence du TP8
+Date : 06/12/2026 · Auteurs : Abderrahmane Sbaii
 
 ## Contexte
 L'assistant de MaintAI doit retrouver, dans 17 documents de maintenance (2367 mots), le passage qui répond
