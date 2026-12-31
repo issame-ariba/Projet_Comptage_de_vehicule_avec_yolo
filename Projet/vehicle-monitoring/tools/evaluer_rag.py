@@ -1,4 +1,5 @@
-"""Évaluation de l'assistant documentaire : bonne source retrouvée et refus hors corpus.
+"""Évaluation de l'assistant documentaire : bonne source retrouvée, hit@1 et hit@3 (TP8),
+et refus hors corpus.
 
   python tools/evaluer_rag.py        # TF-IDF, sans LLM : reproductible partout
 """
@@ -20,11 +21,18 @@ def lire(nom):
 
 def evaluer(index):
     questions, dehors = lire("questions.jsonl"), lire("hors_corpus.jsonl")
-    trouvees = sum(q["source"] in {h.chunk.source.replace("\\", "/")
-                                   for h in index.relevant(q["question"])} for q in questions)
+    rangs = [rang(q["source"], index.relevant(q["question"])) for q in questions]
+    trouvees = sum(r is not None for r in rangs)
     refus = sum(not index.relevant(q["question"]) for q in dehors)
     return {"source_retrouvee": f"{trouvees}/{len(questions)}",
+            "hit@1": f"{sum(r == 1 for r in rangs)}/{len(questions)}",
+            "hit@3": f"{sum(r is not None and r <= 3 for r in rangs)}/{len(questions)}",
             "refus_hors_corpus": f"{refus}/{len(dehors)}"}
+
+
+def rang(source, passages):
+    """Rang (1 = premier) du premier passage tiré du bon document, ou None s'il n'y est pas."""
+    return next((h.rank for h in passages if h.chunk.source.replace("\\", "/") == source), None)
 
 
 if __name__ == "__main__":

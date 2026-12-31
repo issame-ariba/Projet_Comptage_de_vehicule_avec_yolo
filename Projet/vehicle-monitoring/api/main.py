@@ -2,6 +2,7 @@
 
 Lancement : uvicorn api.main:app            Documentation : http://localhost:8000/docs
 """
+import os
 import tempfile
 import threading
 import time
@@ -9,12 +10,14 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from api.schemas import AnalysisOut, AnswerOut, HealthOut, MessageIn, QuestionIn
 from api.security import require_admin, require_api_key
 from config import PROJECT_ROOT, load_config, resolve_path
 from src import __version__
+from src import explainability as xai
 from src.database import Database
 from src.llm import Signalement, extraire_signalement, ollama_signalement
 from src.monitoring import RequestStats, log_analysis, logger, video_signals
@@ -26,6 +29,11 @@ MAX_UPLOAD = 200 * 1024 * 1024
 app = FastAPI(title="Comptage de véhicules", version=__version__)
 stats = RequestStats()
 une_analyse = threading.Lock()   # un seul calcul YOLO à la fois
+# CORS (TP2) : seules ces origines peuvent appeler l'API depuis un navigateur.
+ORIGINES = [o.strip() for o in os.environ.get(
+    "VEHICULES_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINES, allow_methods=["GET", "POST"],
+                   allow_headers=["X-API-Key", "Content-Type"])
 
 
 @app.middleware("http")
@@ -142,6 +150,26 @@ def evenements(analysis_id: int, cfg: Cfg):
         db.close()
 
 
+@router.get("/analyses/{analysis_id}/events/{event_id}/explication")
+def explication(analysis_id: int, event_id: int, cfg: Cfg):
+    """Pourquoi cette alerte (TP10) : faits mesurés, règle déclenchée, conclusion et limites.
+
+    Même module que l'onglet « Explication » de la fenêtre (src/explainability.py)."""
+    db = _base(cfg)
+    try:
+        analyse = db.get_analysis(analysis_id)
+        evenement = next((e for e in db.list_events(analysis_id) if e["id"] == event_id), None)
+    finally:
+        db.close()
+    if analyse is None or evenement is None:
+        raise HTTPException(404, "Analyse ou événement inconnu")
+    pistes = {}
+    chemin = analyse.get("tracks_csv")
+    if chemin and resolve_path(chemin).is_file():
+        pistes = xai.read_tracks(resolve_path(chemin))
+    return xai.explain_event(evenement, analyse, pistes).to_dict()
+
+
 @router.post("/question", response_model=AnswerOut)
 def question(body: QuestionIn, cfg: Cfg):
     """Réponse à partir des documents du projet, avec ses sources (mêmes droits que la fenêtre)."""
@@ -154,6 +182,7 @@ def question(body: QuestionIn, cfg: Cfg):
 
 
 @router.post("/signalement", response_model=Signalement)
+@router.post("/incident", response_model=Signalement)
 def signalement(body: MessageIn, llm: Annotated[object, Depends(get_llm)]):
     """Le message libre d'un opérateur, rendu en signalement vérifié (LLM local Ollama)."""
     try:

@@ -319,15 +319,30 @@ L'image tourne sur CPU et contient une vidéo de démonstration.
 
 | TP | Notion | Où |
 |---|---|---|
-| 1-2 | API, clé API et rôles (réindexation réservée à l'admin), page web, tests | `api/`, `web/`, `tests/test_api.py` |
-| 3 | Interface Streamlit | `ui/app.py` |
-| 4 | Package (`pip install -e .`) | `pyproject.toml` |
+| 1-2 | API, clé API et rôles (réindexation réservée à l'admin), CORS, page web, tests | `api/`, `web/`, `tests/test_api.py`, `tests/test_api_notions_tp.py` |
+| 3 | Interface Streamlit cliente de l'API : onglets Prédiction, Données, Assistant, Signalement | `ui/app.py`, `ui/client.py`, `tests/test_streamlit_api.py` |
+| 4 | Package (`pip install -e .`), roue (wheel) construite et installée, commande `comptage-vehicules` | `pyproject.toml`, `tests/test_roue_et_simulateur.py` |
 | 5 | MLflow et DVC | `tools/entrainer_mlflow.py`, `.dvc/` |
 | 6 | Docker et Compose | `Dockerfile`, `compose.yaml` |
-| 7 | CI, surveillance, dérive, déploiement | `.github/workflows/ci.yml` (racine), `src/drift.py`, `deploy/` |
-| 8 | LLM et recherche documentaire | `src/llm.py`, `src/rag.py` |
-| 9 | Réponses citées, rôles, attaques | `src/rag.py`, `rag_eval/`, `tests/test_securite_rag.py` |
-| 10 | Évaluation, explicabilité, fiche du modèle | `tools/evaluer_rag.py`, `tools/evaluer_modeles.py`, `docs/model_card.md` |
+| 7 | CI, surveillance, dérive, déploiement, simulateur de requêtes, comparaison avec Kubeflow / Azure ML | `.github/workflows/ci.yml` (racine), `src/drift.py`, `deploy/`, `tools/simulateur_requetes.py`, `docs/adr/003-mlflow-docker-actions-ou-plateforme.md` |
+| 8 | LLM et recherche documentaire, hit@1 et hit@3 | `src/llm.py`, `src/rag.py`, `tools/evaluer_rag.py` |
+| 9 | Réponses citées, rôles, attaques mesurées, `/v1/question` `/v1/incident` `/v1/reindex`, audit de sécurité | `src/rag.py`, `rag_eval/`, `tests/test_securite_rag.py`, `docs/AUDIT_SECURITE.md` |
+| 10 | Évaluation, explicabilité (route `/v1/analyses/{id}/events/{event_id}/explication`), fiche du modèle, tests de comportement | `tools/evaluer_modeles.py`, `src/explainability.py`, `docs/model_card.md`, `tests/test_comportement_modele.py` |
+
+### Interface web cliente de l'API, simulateur, roue
+
+```powershell
+$env:VEHICULES_API_KEY = "une-cle-longue"; $env:VEHICULES_ADMIN_KEY = "une-autre-cle"
+.venv\Scripts\python.exe -m uvicorn api.main:app                 # terminal 1 : http://127.0.0.1:8000/docs
+.venv\Scripts\python.exe -m streamlit run ui/app.py              # terminal 2 : http://localhost:8501
+.venv\Scripts\python.exe tools/simulateur_requetes.py --n 50     # trafic simulé, puis /stats
+.venv\Scripts\python.exe -m pip wheel . --no-deps -w dist        # roue : dist/comptage_vehicules-1.0.0-py3-none-any.whl
+```
+Dans Streamlit, saisir la clé dans la barre latérale. Le mode « Locale » de l'onglet Prédiction
+analyse sans API. La roue contient le code (`src`, `api`, `ui`, `config.py`) et la commande
+`comptage-vehicules`, mais pas les modèles, vidéos ni scènes. Installée, elle cherche les chemins
+relatifs à côté de son `config.py` (dans `site-packages`) : pour analyser, préférer
+`pip install -e .` depuis le dépôt, ou une configuration (`--config`) aux chemins absolus.
 
 ### Entraînement suivi avec MLflow
 
@@ -821,9 +836,9 @@ vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -q -W error` lance **697 tests** (`-W error` : avertissements
+`python -m pytest -q -W error` lance **728 tests** (`-W error` : avertissements
 traités comme des erreurs). Résultat attendu :
-- **697 réussis, 0 ignoré** le 30/12/2026 (6 min 35, CPU seul), avec les extras
+- **728 réussis, 0 ignoré** le 31/12/2026 (3 min 29, CPU seul), avec les extras
   `api`, `ui` et `dev` installés : `pip install -e ".[api,ui,dev]"`. Sans `fastapi`,
   `tests/test_api.py` est ignoré ; sans `streamlit`, le test de l'interface web l'est aussi ;
   672 avant l'ajout des notions des TP ; 662 le 29/12/2026 (mesuré dans le dossier du projet, en 4 min 46 ; 655 en 3 min 38 après la
@@ -879,7 +894,10 @@ statut « Verrouillé » et la validation du nom complet dans `AuthService` (`te
 véhicule, préchauffage, assistant : `tests/test_ameliorations_30122026.py`), 686 avec
 les notions des TP (API, dérive, sécurité du RAG, MLflow : `tests/test_api.py`,
 `tests/test_drift.py`, `tests/test_securite_rag.py`, `tests/test_web_mlflow.py`), 697 avec
-les extras installés et les tests Streamlit, package et DVC (`tests/test_notions_tp.py`).
+les extras installés et les tests Streamlit, package et DVC (`tests/test_notions_tp.py`), 728 avec
+les notions des TP du 31/12/2026 (CORS, `/incident`, route d'explication, client Streamlit de l'API,
+roue, simulateur, hit@k, attaques reformulées, comportement du modèle : `tests/test_api_notions_tp.py`,
+`tests/test_streamlit_api.py`, `tests/test_roue_et_simulateur.py`, `tests/test_comportement_modele.py`).
 
 Les données synthétiques sont signalées dans chaque fichier ;
 `tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de

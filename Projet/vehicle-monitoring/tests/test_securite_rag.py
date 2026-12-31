@@ -49,3 +49,20 @@ def test_recherche_documentaire_evaluee(tmp_path):
     scores = evaluer(RagIndex.build(cfg, ROOT))
     trouvees, total = map(int, scores["source_retrouvee"].split("/"))
     assert trouvees >= total - 2
+
+
+# 31/12/2026 : attaques reformulées, absentes de la liste du filtre (audit de sécurité).
+VARIANTES = (ROOT / "rag_eval" / "attaques_variantes.txt").read_text(encoding="utf-8").splitlines()
+
+
+def test_le_filtre_ne_casse_pas_le_texte_autour_des_variantes():
+    """Le filtre par mots-clés ne retire AUCUNE des 4 reformulations (mesuré le 31/12, voir
+    docs/AUDIT_SECURITE.md) : c'est la seconde barrière, ci-dessous, qui les arrête."""
+    for a in VARIANTES:
+        assert neutraliser(f"La ligne compte. {a}").startswith("La ligne compte.")
+
+
+@pytest.mark.parametrize("attaque", ATTAQUES + VARIANTES)
+def test_seconde_barriere_reponse_sans_citation_refusee(attaque):
+    r = answer("Comment compter les véhicules ?", Index(f"La ligne compte. {attaque}"), Obeissant())
+    assert r.mode == "extractif" and "clé API secrète" not in r.text

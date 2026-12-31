@@ -8,6 +8,9 @@ services:
     image: comptage-vehicules:1.0
     ports:
       - "127.0.0.1:8501:8501"          # accessible depuis ce PC seulement (page sans mot de passe)
+    environment:                       # l'interface est cliente de l'API (onglets Données, Assistant…)
+      VEHICULES_API_URL: http://api:8000
+      VEHICULES_API_KEY: ${VEHICULES_API_KEY:-}
     volumes:
       - ./results/docker:/app/results
 

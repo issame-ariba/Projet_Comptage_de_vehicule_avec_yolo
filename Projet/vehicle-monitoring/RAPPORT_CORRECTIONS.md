@@ -2082,3 +2082,49 @@ sur le processeur seul (`CUDA_VISIBLE_DEVICES=-1`).
 - **Décision humaine** : la référence de comptage (`docs/verification_comptage/`) et la vérité du
   jeu de test v2 ont été relues par un assistant d'IA : elles restent à valider par un humain.
 - **Tests** : 697 réussis, 0 échec, 0 ignoré (`-W error`, 6 min 35, CPU seul) ; `ruff check` de la CI : aucune erreur.
+
+
+## 27. Notions des TP manquantes : ajouts et vérification (31/12/2026, non commité)
+
+Branche `feature/violations-ui` réalignée sur `origin/feature/violations-ui` (`4ff3ef9`) avant le
+travail ; l'ancienne branche locale est gardée sous `backup-feature-local-3672a5e`. Comme au § 26 :
+ni Docker, ni Ollama, ni entraînement, ni carte graphique (`CUDA_VISIBLE_DEVICES=-1`).
+
+- **Vérifié d'abord** (ce qui existait) : API avec `/health`, `/docs`, `/stats`, clé `X-API-Key` et
+  rôles, `/v1/question`, `/v1/signalement`, `/v1/reindex` ; Streamlit qui lançait l'analyse
+  directement (sans API, sans onglets) ; `pyproject.toml` et commande ; reçus DVC ; ADR 001 et 002 ;
+  fiche du modèle. Manquaient les points ci-dessous.
+- **Ajouté** :
+
+  | TP | Ajout | Fichiers | Tests |
+  |---|---|---|---|
+  | 2 | CORS limité à l'interface Streamlit (`VEHICULES_CORS_ORIGINS`) | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 3 | Client de l'API ; Streamlit en 4 onglets : Prédiction (par l'API, ou « Locale »), Données (historique, alertes, explication), Assistant (question), Signalement | `ui/client.py`, `ui/app.py`, `compose.yaml` (`VEHICULES_API_URL` du service web) | `tests/test_streamlit_api.py`, `tests/test_notions_tp.py` (adapté : l'analyse locale est passée dans l'onglet) |
+  | 4 | Roue construite, contenu vérifié, installée dans un dossier à part, `comptage-vehicules --help` lancé ; `ui` ajouté au package ; roue publiée comme artefact par la CI | `pyproject.toml`, `.github/workflows/ci.yml` | `tests/test_roue_et_simulateur.py` |
+  | 7 | Simulateur de requêtes (santé, historique, questions, clé fausse, question invalide) et contrôle de `/stats` | `tools/simulateur_requetes.py` | `tests/test_roue_et_simulateur.py` |
+  | 7 | Comparaison MLflow + Docker + GitHub Actions / Kubeflow / Azure ML (documentaire, rien installé) | `docs/adr/003-mlflow-docker-actions-ou-plateforme.md` | — |
+  | 8 | hit@1 et hit@3 : 5/6 et 6/6 ; refus hors corpus 3/3 | `tools/evaluer_rag.py` | `tests/test_roue_et_simulateur.py` |
+  | 9 | Route `/v1/incident` (même traitement que `/v1/signalement`) | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 9 | Audit de sécurité écrit ; 4 attaques reformulées : le filtre en retire 0/4 (4/4 pour les attaques connues), la citation obligatoire refuse 8/8 réponses obéissantes | `docs/AUDIT_SECURITE.md`, `rag_eval/attaques_variantes.txt` | `tests/test_securite_rag.py` |
+  | 10 | Route d'explication d'une alerte : `GET /v1/analyses/{id}/events/{event_id}/explication` | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 10 | Tests de comportement de `best.pt` (CPU, 20 images, 293 véhicules) : image vide 0, même résultat, retournement 91 % / 98 %, lumière ±15 % 98-99 %, masquage 18/20 | `docs/model_card.md` | `tests/test_comportement_modele.py` |
+
+- **Tests** : 728 réussis, 0 échec, 0 ignoré (`-W error`, 3 min 29, CPU seul) ;
+  `ruff check src api ui tools tests` : aucune erreur (la CI lint maintenant tout ce périmètre).
+  Un premier passage avait 1 échec : `tests/test_notions_tp.py` fixait la liste des paquets à
+  `src*`, `api*` ; mis à jour pour `ui*`, ajouté volontairement.
+- **Inchangés** (empreintes vérifiées) : `models/best.pt`, `results/traffic_history.db`,
+  `results/auth.db`. Modules des autres membres non modifiés. Les tests utilisent des bases
+  temporaires.
+- **Limites** :
+  - le filtre d'injection ne reconnaît que des mots-clés ;
+  - la roue installée cherche modèles et scènes à côté de son `config.py` ;
+  - l'interface Streamlit n'a été vérifiée que par `streamlit.testing`, sans navigateur ;
+  - l'API et Streamlit n'ont pas été lancés ensemble pour de vrai.
+- **Toujours en attente d'accord** (après la fin de l'entraînement MedicIA) :
+  - image Docker reconstruite et testée ;
+  - essai Ollama, y compris les attaques avec le vrai LLM ;
+  - vrai fine-tuning MLflow ;
+  - mesure du préchauffage sur la carte graphique.
+  Restent aussi la validation humaine de la référence de comptage et de la vérité du jeu v2, et la
+  fusion de la branche dans `main`.

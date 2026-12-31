@@ -24,8 +24,15 @@ jobs:
       - run: pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements.txt
       - run: pip install -e ".[api,ui,dev]" ruff==0.17.8
-      - run: ruff check api src/llm.py src/monitoring.py src/drift.py ui tools/entrainer_mlflow.py tools/evaluer_rag.py tests/test_api.py tests/test_securite_rag.py tests/test_drift.py tests/test_web_mlflow.py tests/test_notions_tp.py
+      - run: ruff check src api ui tools tests
       - run: python -m pytest
+      - name: Roue (wheel) du projet, gardée 14 jours
+        run: pip wheel . --no-deps -w dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roue
+          path: Projet/vehicle-monitoring/dist/*.whl
+          retention-days: 14
 
   image:
     needs: test

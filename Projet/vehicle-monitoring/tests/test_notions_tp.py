@@ -12,17 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # ---------------------------------------------------------------- TP3 : Streamlit
-def test_interface_streamlit_s_affiche_sans_lancer_d_analyse():
+def test_interface_streamlit_s_affiche_sans_lancer_d_analyse(monkeypatch):
+    # 31/12 : l'analyse locale est passée de la barre latérale au mode « Locale » de
+    # l'onglet Prédiction (la barre latérale sert désormais à la connexion à l'API).
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("VEHICULES_API_URL", "http://127.0.0.1:9")   # aucune API : port fermé
     app = AppTest.from_file(str(ROOT / "ui" / "app.py"), default_timeout=120).run()
     assert not app.exception
     assert app.title[0].value == "Comptage de véhicules avec YOLO"
-    assert [b.label for b in app.button] == ["Lancer l'analyse"]
-    assert not app.session_state  # rien n'a été lancé
-    app.sidebar.radio[0].set_value("Ma vidéo").run()
+    assert "result" not in app.session_state  # rien n'a été lancé (les formulaires ont un état)
+    app.segmented_control[0].set_value("Locale").run()
     assert not app.exception
-    assert app.button[0].disabled                                   # aucune vidéo envoyée
+    assert "Lancer l'analyse" in [b.label for b in app.button]
+    app.radio[0].set_value("Ma vidéo").run()
+    assert not app.exception
+    lancer = next(b for b in app.button if b.label == "Lancer l'analyse")
+    assert lancer.disabled                                          # aucune vidéo envoyée
 
 
 # ---------------------------------------------------------------- TP4 : package
@@ -39,7 +45,8 @@ def test_package_declare_version_commande_et_extras():
     assert set(project["optional-dependencies"]) >= {"api", "ui", "mlops", "dev"}
     assert any(d.startswith("fastapi") for d in project["optional-dependencies"]["api"])
     assert any(d.startswith("mlflow") for d in project["optional-dependencies"]["mlops"])
-    assert meta["tool"]["setuptools"]["packages"]["find"]["include"] == ["src*", "api*"]
+    # 31/12 : « ui » ajouté, le client de l'API (ui/client.py) est livré avec la roue
+    assert meta["tool"]["setuptools"]["packages"]["find"]["include"] == ["src*", "api*", "ui*"]
 
 
 # ---------------------------------------------------------------- TP5 : DVC
