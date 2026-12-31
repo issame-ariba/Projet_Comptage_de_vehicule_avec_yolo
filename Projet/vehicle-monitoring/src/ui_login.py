@@ -242,6 +242,11 @@ class LoginWindow(tk.Tk):
 
     def render(self):
         """(Re)compose l'arrière-plan et place tous les éléments pour la taille actuelle."""
+        if self._resize_job is not None:          # appel direct : le rendu différé est inutile
+            try:
+                self.after_cancel(self._resize_job)
+            except tk.TclError:
+                pass
         self._resize_job = None
         w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
         if w < 50 or h < 50:                      # fenêtre pas encore dimensionnée

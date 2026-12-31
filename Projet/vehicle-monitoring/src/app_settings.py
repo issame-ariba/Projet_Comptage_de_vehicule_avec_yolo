@@ -16,9 +16,11 @@ MODELS_DIR = PROJECT_ROOT / "models"
 DEFAULTS = {
     # vitesses estimées (calibration non vérifiée) affichées avec la mention
     # « ~ … est. » dans l'interface ; False -> politique du fichier de config.
-    # Défaut False depuis le 26/12/2026 : tant que la calibration n'est pas validée,
-    # les km/h restent masqués ; l'utilisateur peut les afficher (Paramètres).
-    "show_estimated_speeds": False,
+    # Défaut True depuis le 30/12/2026 (demande de l'équipe) : la vitesse estimée de
+    # chaque véhicule est affichée, toujours marquée « * » / « ~ … est. » tant que la
+    # calibration n'est pas validée ; décocher dans Paramètres pour la masquer.
+    # (Du 26/12 au 29/12/2026, le défaut était False : km/h masqués.)
+    "show_estimated_speeds": True,
     # calques de l'aperçu vidéo (la vidéo enregistrée garde tout)
     "layers": {"boxes": True, "labels": True, "zones": True},
     # modèle de détection choisi dans l'interface ("" : celui de la configuration,

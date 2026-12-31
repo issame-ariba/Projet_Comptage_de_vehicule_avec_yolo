@@ -30,7 +30,7 @@ Tests : `tests/test_auth.py`, `tests/test_auth_interface.py`.*
 | Exports CSV et rapport PDF | oui | oui |
 | Page **Paramètres** (affichage des vitesses, modèle, scènes, calibration) | oui | **non** |
 | Charger un fichier de configuration quelconque (« Choisir… ») | oui | **non** (scènes du catalogue seulement) |
-| Reconstruire l'index RAG | oui | **non** |
+| Page **Indexation RAG** (documents indexés, reconstruire l'index) | oui | **non** (page absente ; l'assistant n'affiche que l'état de l'index) |
 | Page **Utilisateurs** (créer, modifier, désactiver des comptes) | oui | **non** |
 
 Pour un opérateur, les pages interdites n'apparaissent pas dans le menu ; la
@@ -118,9 +118,9 @@ source, ni dans la base (seulement leur hash), ni dans ce document.
 4. **Mauvais mot de passe** : `admin` / `faux` → « Identifiant ou mot de
    passe incorrect. ».
 5. **Opérateur** : `operateur` + son mot de passe :
-   - le menu ne montre ni Paramètres ni Utilisateurs ;
-   - « Choisir… » (configuration) et « Construire / mettre à jour l'index »
-     sont grisés ;
+   - le menu ne montre ni Paramètres, ni Indexation RAG, ni Utilisateurs ;
+   - « Choisir… » (configuration) est grisé ; l'Assistant RAG indique
+     « demandez à un administrateur » si l'index manque ;
    - lancer une analyse sur la scène « Parking », consulter les infractions,
      l'explicabilité, le RAG, l'historique, exporter un CSV ;
    - **Se déconnecter**.

@@ -1,5 +1,5 @@
 {
-"_description": "Revue VISUELLE des boites proposees (union best.pt + yolo11n COCO) sur les images des videos d'entrainement et de validation, faite le 24/12/2026 par Claude (assistant IA) pour le membre 4, sur planches de vignettes (tools/preparer_dataset_v2.py planches). A faire relire par un membre de l'equipe. 'x' = pas un vehicule, boite geante, boite sur plusieurs vehicules, logo, panneau, tricycle cargo ou cas illisible. Boites non listees = 'car' sur lesquelles aucun des deux modeles ne proposait autre chose (acceptees sans revue).",
+"_description": "Revue VISUELLE des boites proposees (union best.pt + yolo11n COCO) sur les images des videos d'entrainement et de validation, faite le 24/12/2026 par un assistant d'IA pour le membre 4, sur planches de vignettes (tools/preparer_dataset_v2.py planches). A faire relire par un membre de l'equipe. 'x' = pas un vehicule, boite geante, boite sur plusieurs vehicules, logo, panneau, tricycle cargo ou cas illisible. Boites non listees = 'car' sur lesquelles aucun des deux modeles ne proposait autre chose (acceptees sans revue).",
 "regle_categories": {
 "car": "voitures, SUV, monospaces, fourgons utilitaires (type Transit / Sprinter / Wuling)",
 "truck": "pick-ups, porteurs, semi-remorques, citernes, toupies, depanneuses ; remorque comptee avec le tracteur",

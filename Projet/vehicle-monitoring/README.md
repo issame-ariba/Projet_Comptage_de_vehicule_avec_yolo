@@ -32,7 +32,7 @@ réécrits après coup.
 | `AUDIT_FINAL.md` | audit de `37d0bec` (historique) | audit indépendant ; plusieurs points ont été corrigés depuis (voir son bandeau) |
 | `RAPPORT_CORRECTIONS.md` | sections 1 à 6 : `f03f4a9` ; sections 7 à 18 : travaux postérieurs à `f03f4a9` | corrections après l'audit, puis après l'audit de compatibilité entre modules (7 : I1, m1, m5, m7 ; 8 : I2, m2) ; 9 : RAG et explicabilité ; 10 : vitesse stabilisée et contresens ; 11 : stabilisation finale ; 12 : scènes réelles ; 13 : affichage des vitesses et interface finale ; 14 : nouvelles vidéos, diagnostic vélo/moto ; 15 : finalisation (RAG sur les résultats, avis externe vélo/moto, fin d'analyse après une erreur disque) ; 16 : vraies infractions, vitesse, catégories ; 17 : modèle 5 classes, garde anti-double comptage, erreur Tkinter ; 18 : fiabilité du comptage (règles R3 et E1, diagnostic) |
 | `RAPPORT_FINAL_PROJET.md` | état actuel (24/12/2026, non commité) | **rapport final** : architecture, fonctionnalités validées, résultats des tests et des vidéos, RAG, XAI, limites, scénario de démonstration ; **§ 13 : état final** (réel / simulé / limites, comparaison des deux modèles) ; **§ 14 (25/12/2026) : fiabilité réelle du comptage**, diagnostic par origine d'erreur, avant/après, données nécessaires |
-| `docs/PROTOCOLE_VALIDATION_HUMAINE.md` | état actuel (25/12/2026) | ce que valent les références existantes (propositions de Claude, biais), extraits à annoter, double annotation et accord, annotation des images de test |
+| `docs/PROTOCOLE_VALIDATION_HUMAINE.md` | état actuel (25/12/2026) | ce que valent les références existantes (propositions d'un assistant d'IA, biais), extraits à annoter, double annotation et accord, annotation des images de test |
 | `docs/audit_fiabilite_25122026/AUDIT.md` | état actuel (25/12/2026) | **audit de fiabilité complet** : interface réelle, référence de comptage relevée à l'aveugle sur les 4 vidéos de test (provisoire), résultats par vidéo et par modèle, défauts corrigés et non corrigés, passages à faire vérifier |
 | `docs/DEMO_SOUTENANCE.md` | état actuel (29/12/2026) | **démonstration de soutenance de 7 minutes avec les deux comptes** (opérateur puis administrateur) : préparation, déroulé chronométré, résultats observés, texte oral, plan de secours |
 | `docs/QUESTIONS_PROFESSEUR.md` | état actuel (29/12/2026) | questions probables du jury et réponses exactes, avec leurs sources |
@@ -122,7 +122,7 @@ Page « Assistant RAG » ou `python -m src.rag ask "…"`. Détails : `docs/RAG.
     sujet ne reçoit plus de passages au hasard (audit D3, 26/12/2026 ;
     17 questions documentées et 10 hors sujet, `tests/test_rag_pertinence.py`).
     Après cette modification, un index plus ancien est refusé (« reconstruisez-le ») :
-    bouton **Construire / mettre à jour l'index** de la page Assistant RAG ou
+    bouton **Construire / mettre à jour l'index** de la page Indexation RAG (administrateur) ou
     `python -m src.rag build` ;
   - avertissement si aucun document réglementaire ne couvre une question
     juridique ;
@@ -289,6 +289,77 @@ dernière image dans un emplacement protégé par un verrou et les alertes dans
 une file ; le thread Tk les lit toutes les 40 ms (`after`). L'arrêt passe par
 un `threading.Event`.
 
+## 2 bis. Installer et lancer avec Docker (le plus simple)
+
+Il faut seulement Git et Docker Desktop.
+
+```powershell
+git clone https://github.com/issame-ariba/Projet_Comptage_de_vehicule_avec_yolo.git
+```
+```powershell
+cd Projet_Comptage_de_vehicule_avec_yolo/Projet/vehicle-monitoring
+```
+```powershell
+Copy-Item .env.example .env
+```
+Ouvrir `.env` et choisir une clé pour `VEHICULES_API_KEY` (et une autre, différente, pour l'admin).
+```powershell
+docker compose up --build
+```
+
+| Adresse | Contenu |
+|---|---|
+| http://localhost:8501 | interface web (Streamlit) : choisir « Parking », puis « Lancer l'analyse » |
+| http://localhost:8000 | API (FastAPI) et page web avec clé ; documentation sur `/docs` |
+| http://localhost:5000 | MLflow : les entraînements |
+
+L'image tourne sur CPU et contient une vidéo de démonstration.
+
+## 2 ter. Notions des TP dans le projet
+
+| TP | Notion | Où |
+|---|---|---|
+| 1-2 | API, clé API et rôles (réindexation réservée à l'admin), CORS, page web, tests | `api/`, `web/`, `tests/test_api.py`, `tests/test_api_notions_tp.py` |
+| 3 | Interface Streamlit cliente de l'API : onglets Prédiction, Données, Assistant, Signalement | `ui/app.py`, `ui/client.py`, `tests/test_streamlit_api.py` |
+| 4 | Package (`pip install -e .`), roue (wheel) construite et installée, commande `comptage-vehicules` | `pyproject.toml`, `tests/test_roue_et_simulateur.py` |
+| 5 | MLflow et DVC | `tools/entrainer_mlflow.py`, `.dvc/` |
+| 6 | Docker et Compose | `Dockerfile`, `compose.yaml` |
+| 7 | CI, surveillance, dérive, déploiement, simulateur de requêtes, comparaison avec Kubeflow / Azure ML | `.github/workflows/ci.yml` (racine), `src/drift.py`, `deploy/`, `tools/simulateur_requetes.py`, `docs/adr/003-mlflow-docker-actions-ou-plateforme.md` |
+| 8 | LLM et recherche documentaire, hit@1 et hit@3 | `src/llm.py`, `src/rag.py`, `tools/evaluer_rag.py` |
+| 9 | Réponses citées, rôles, attaques mesurées, `/v1/question` `/v1/incident` `/v1/reindex`, audit de sécurité | `src/rag.py`, `rag_eval/`, `tests/test_securite_rag.py`, `docs/AUDIT_SECURITE.md` |
+| 10 | Évaluation, explicabilité (route `/v1/analyses/{id}/events/{event_id}/explication`), fiche du modèle, tests de comportement | `tools/evaluer_modeles.py`, `src/explainability.py`, `docs/model_card.md`, `tests/test_comportement_modele.py` |
+
+### Interface web cliente de l'API, simulateur, roue
+
+```powershell
+$env:VEHICULES_API_KEY = "une-cle-longue"; $env:VEHICULES_ADMIN_KEY = "une-autre-cle"
+.venv\Scripts\python.exe -m uvicorn api.main:app                 # terminal 1 : http://127.0.0.1:8000/docs
+.venv\Scripts\python.exe -m streamlit run ui/app.py              # terminal 2 : http://localhost:8501
+.venv\Scripts\python.exe tools/simulateur_requetes.py --n 50     # trafic simulé, puis /stats
+.venv\Scripts\python.exe -m pip wheel . --no-deps -w dist        # roue : dist/comptage_vehicules-1.0.0-py3-none-any.whl
+```
+Dans Streamlit, saisir la clé dans la barre latérale. Le mode « Locale » de l'onglet Prédiction
+analyse sans API. La roue contient le code (`src`, `api`, `ui`, `config.py`) et la commande
+`comptage-vehicules`, mais pas les modèles, vidéos ni scènes. Installée, elle cherche les chemins
+relatifs à côté de son `config.py` (dans `site-packages`) : pour analyser, préférer
+`pip install -e .` depuis le dépôt, ou une configuration (`--config`) aux chemins absolus.
+
+### Entraînement suivi avec MLflow
+
+```powershell
+docker compose run --rm train --epochs 50
+```
+Essai rapide : `docker compose run --rm train --epochs 1 --fraction 0.05`. Hors Docker (GPU), créer un
+environnement séparé, installer PyTorch CUDA puis `pip install -e ".[mlops]"`, et lancer
+`python tools/entrainer_mlflow.py`.
+
+### Données (DVC), surveillance, LLM
+
+- `dvc pull` / `dvc push` : `data/dataset_v2` et le modèle 5 classes. Le stockage est un dossier local
+  de ce PC (`C:/dvc-stockage-vehicules`) : un clone sur une autre machine ne peut pas les récupérer.
+- `python -m src.drift` : compare les vidéos reçues par l'API aux images d'entraînement.
+- `/v1/signalement` demande un Ollama local (`OLLAMA_URL`, `OLLAMA_MODEL`) ; le reste fonctionne sans.
+
 ## 3. Installation (Windows, Python 3.12)
 
 ```powershell
@@ -448,12 +519,12 @@ boîte, elle disparaissait en bas de l'image) et sa taille suit la résolution :
   jaunes « zone de mesure de vitesse ».
 
 Affichage des estimations : la préférence **« Afficher les vitesses estimées »**
-(page Paramètres, **désactivée par défaut depuis le 26/12/2026** : aucune
-calibration des scènes fournies n'est validée ; enregistrée dans
-`results/app_settings.json`) affiche, si on la coche, les km/h d'une calibration
-non vérifiée avec la mention « est. » ou « * ». Par défaut, ils sont donc
-affichés « masquée » (vidéo, tableaux, tableau de bord, PDF), **même si la
-configuration de la scène autorise les estimations** (`speed.show_unverified_kmh`,
+(page Paramètres, **activée par défaut depuis le 30/12/2026**, désactivée du 26 au
+29/12/2026 ; enregistrée dans `results/app_settings.json`) affiche la vitesse
+estimée de chaque véhicule d'une calibration non vérifiée, toujours avec la mention
+« est. » ou « * » : aucune calibration des scènes fournies n'est validée. Décochée,
+les km/h sont affichés « masquée » (vidéo, tableaux, tableau de bord, PDF), **même si
+la configuration de la scène autorise les estimations** (`speed.show_unverified_kmh`,
 vrai pour l'A40, Ramsum et « parking vitesses » ; corrigé le 29/12/2026, l'A40
 affichait encore « 48.2* »). En mode console (`--headless`), seule la
 configuration compte. Le bandeau affiche la limite et
@@ -487,9 +558,10 @@ Le journal d'erreurs de l'interface est `results/logs/app.log`.
 | Supervision vidéo | choix de la scène ou d'une vidéo + configuration ; **Lancer**, **Pause / Reprendre**, **Arrêter**, **Plein écran** (F11, Échap pour sortir) ; calques affichables (boîtes, étiquettes, vitesses, lignes, zones, trajectoires) ; progression et images/s ; compteurs, feu, alertes en direct, véhicules et vitesses, catégories |
 | Infractions et événements | filtres analyse / type / catégorie / statut / **nature** ; capture ; **Voir la séquence** (relecture à partir de t − 2 s) ; **Expliquer** ; revue Confirmée / Rejetée / À vérifier ; export CSV des lignes filtrées |
 | Historique | recherche, filtre par statut, détails d'une analyse (comptages, alertes, doublons suspects, sorties), CSV véhicules, rapport PDF, ouvrir le dossier, **Revoir la vidéo** (lecture / pause / position) |
-| Assistant RAG | questions documentaires avec sources (section 1 bis) |
+| Assistant RAG | conversation : questions documentaires et sur les résultats, avec sources (section 1 bis) ; état de l'index en lecture seule |
 | Explicabilité | explication d'un événement ou d'un véhicule suivi (section 1 ter) |
 | Paramètres | préférence d'affichage des vitesses estimées ; limite, marge, confirmation, lissage, ligne, calibration (saisie ou à la souris), statut, validation, scène locale |
+| Indexation RAG (administrateur) | documents de la base de connaissances, passages par catégorie, **Construire / mettre à jour l'index**, ouvrir un document ; page absente pour l'opérateur (30/12/2026) |
 
 **Nature d'un événement** (colonne affichée, non enregistrée) : « Séquence
 contrôlée » (vidéo fabriquée pour la démo, par ex. A40 inversée), « Simulation »
@@ -736,10 +808,9 @@ expérimental) est dans **`docs/GUIDE_DEMO.md`**. Version courte :
 1. `python -m pytest -q -W error` : 516 tests réussis, en 2 à 4 minutes (voir section 9).
 2. `python -m src.main --video videos\input\car-detection.mp4 --config config.demo.json`
 3. **Supervision vidéo** : cliquer **Lancer l'analyse**. On voit :
-   - la vidéo annotée, avec ID et catégorie au-dessus de chaque véhicule ; la
-     vitesse est « masquée » par défaut (calibration de la démo non vérifiée ;
-     cocher « Afficher les vitesses estimées » dans Paramètres pour voir
-     « ~N km/h est. ») ; **Pause** fige l'image,
+   - la vidéo annotée, avec ID, catégorie et vitesse estimée « ~N km/h est. »
+     au-dessus de chaque véhicule (calibration de la démo non vérifiée ; décocher
+     « Afficher les vitesses estimées » dans Paramètres pour masquer les km/h) ; **Pause** fige l'image,
      **Plein écran** (F11) agrandit la vidéo ;
    - la ligne de comptage (bleue) et la ligne d'arrêt, colorée selon le feu ;
    - le feu **simulé** (affiché « simulé ») et les compteurs par catégorie et par sens ;
@@ -765,10 +836,12 @@ vitesses ne sont **pas validées en km/h** (calibration approximative).
 
 ## 9. Tests
 
-`python -m pytest -q -W error` lance **662 tests** (`-W error` : avertissements
+`python -m pytest -q -W error` lance **728 tests** (`-W error` : avertissements
 traités comme des erreurs). Résultat attendu :
-- **662 réussis** lorsque toutes les ressources de test sont présentes
-  (mesuré le 29/12/2026 dans le dossier du projet, en 4 min 46 ; 655 en 3 min 38 après la
+- **728 réussis, 0 ignoré** le 31/12/2026 (3 min 29, CPU seul), avec les extras
+  `api`, `ui` et `dev` installés : `pip install -e ".[api,ui,dev]"`. Sans `fastapi`,
+  `tests/test_api.py` est ignoré ; sans `streamlit`, le test de l'interface web l'est aussi ;
+  672 avant l'ajout des notions des TP ; 662 le 29/12/2026 (mesuré dans le dossier du projet, en 4 min 46 ; 655 en 3 min 38 après la
   refonte de la connexion ; 640 en 4 min 23 avant ; 2 min 56 pour 573 tests le 25/12/2026) ;
 - sans les vidéos de `videos/input/nouvelles/`, les 8 tests
   `test_video_reelle_lisible_et_caracteristiques` sont ignorés ; sans
@@ -817,7 +890,14 @@ l'authentification (`tests/test_explainability.py`, `tests/test_auth.py`, `tests
 (thread du RAG après reconnexion, km/h masqués même si la scène les autorise :
 `tests/test_tk_thread_gc.py`, `tests/test_interface_final.py`), 655 après la refonte de la page
 de connexion et de la page « User Management » (`tests/test_auth_interface.py`), 662 avec le
-statut « Verrouillé » et la validation du nom complet dans `AuthService` (`tests/test_auth.py`).
+statut « Verrouillé » et la validation du nom complet dans `AuthService` (`tests/test_auth.py`), 672 avec les améliorations du 30/12/2026 (alertes par type, fiche du
+véhicule, préchauffage, assistant : `tests/test_ameliorations_30122026.py`), 686 avec
+les notions des TP (API, dérive, sécurité du RAG, MLflow : `tests/test_api.py`,
+`tests/test_drift.py`, `tests/test_securite_rag.py`, `tests/test_web_mlflow.py`), 697 avec
+les extras installés et les tests Streamlit, package et DVC (`tests/test_notions_tp.py`), 728 avec
+les notions des TP du 31/12/2026 (CORS, `/incident`, route d'explication, client Streamlit de l'API,
+roue, simulateur, hit@k, attaques reformulées, comportement du modèle : `tests/test_api_notions_tp.py`,
+`tests/test_streamlit_api.py`, `tests/test_roue_et_simulateur.py`, `tests/test_comportement_modele.py`).
 
 Les données synthétiques sont signalées dans chaque fichier ;
 `tests/synthetic.py` décrit la scène utilisée. Seuls les 3 tests de

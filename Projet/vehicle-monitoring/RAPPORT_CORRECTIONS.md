@@ -1936,3 +1936,195 @@ Détails : `docs/AUTHENTIFICATION.md` § 7 ; captures :
 - **Inchangés** : fichiers des membres 1 à 3 (aucune différence avec `HEAD`), `models/best.pt`
   (SHA-256 `e523a0a4…`), vidéos (aucune modifiée depuis le 24/12/2026).
 - **Tests** : 662 réussis, 0 échec, 0 ignoré (`-W error`, 4 min 46).
+
+## 25. Tableau de bord, lenteur, assistant et fiche du véhicule (30/12/2026, non commité)
+
+- **« Alertes potentielles par type » vide** : ce n'était pas une panne. Les analyses 7 et 8
+  (`feu_shanghai`) n'ont aucun événement, car cette scène n'a pas de ligne d'arrêt (choix
+  voulu). Le graphique affichait seulement « aucune donnée ».
+  - Il montre désormais toujours les 5 types, avec leur nombre et le total.
+  - Pour une règle impossible sur la scène, il affiche « 0 — règle inactive : raison » (pas de
+    ligne d'arrêt, scène non calibrée, aucun sens configuré…).
+  - Nouvelle fonction `statistics.alert_availability`.
+- **Lenteur** :
+  - Connexion : environ 0,5 s mesurée, pas de changement.
+  - Premier lancement d'une analyse : environ 16 s à froid (import de torch, première
+    inférence CUDA). La détection est maintenant préchauffée en arrière-plan dès l'ouverture
+    de la page de connexion (`DetectionWarmup` dans `src/main.py`).
+  - L'analyse attend la fin du préchauffage (180 s au plus) au lieu de charger le modèle une
+    deuxième fois. Un échec du préchauffage est noté dans le journal et ne bloque rien.
+  - Page de connexion : l'erreur « invalid command name …render » après fermeture est corrigée.
+- **Assistant** : page refaite en conversation.
+  - Bulles question/réponse et 4 questions suggérées.
+  - Zone de saisie avec « Envoyer » et bouton « Nouvelle conversation ».
+  - Panneau « Base de connaissances » avec le nombre de documents par catégorie.
+  - Réponses mises en forme : sections, titres, puces, sources en petit, limites ; `**` et
+    soulignements retirés.
+  - Le moteur RAG et les permissions sont inchangés.
+- **Fiche du véhicule d'une alerte** (page Infractions, « Voir la capture ») :
+  - Contenu : ID et catégorie, moment (image, image de confirmation), sens, vitesse, état du
+    feu avec sa durée et sa source (simulé / HSV / manuel), revue, nature et chemin de la
+    capture.
+  - Les km/h suivent le mode d'affichage : masqués si la calibration n'est pas validée.
+- **Inchangés et à rappeler** :
+  - Les vitesses ne sont calculées que sur une scène calibrée (distance réelle connue).
+  - Les motos (`motorbike`) étaient déjà détectées et comptées par `best.pt`.
+  - Le feu rouge exige une ligne d'arrêt. Il reste simulé ou contrôlé, non validé sur une
+    vraie vidéo.
+  - Fichiers des membres 1 à 3, `SpeedEstimator`, `SpeedLimitChecker`, modèles et vidéos
+    non modifiés.
+- **Vitesses estimées affichées par défaut** (demande de l'équipe, 30/12/2026) : la
+  préférence « Afficher les vitesses estimées » est maintenant cochée par défaut
+  (`app_settings.DEFAULTS`). Elle était décochée depuis le 26/12/2026.
+  - La vitesse de chaque véhicule d'une scène calibrée s'affiche, toujours marquée
+    « ~N km/h est. » sur la vidéo et « * » dans les tableaux, captures et PDF.
+  - La colonne `speed_nature` des exports reste « estimation NON validee ».
+  - Une préférence déjà enregistrée dans `results/app_settings.json` est respectée.
+  - Le mode console (`--headless`) suit toujours la configuration de la scène.
+  - `tests/test_interface_final.py` suit la nouvelle exigence : le défaut est affiché, le
+    tableau de bord montre « ~N km/h », et le masquage reste vérifié une fois l'option
+    décochée (`test_vitesses_masquees_si_option_decochee`). README, démo et
+    questions du professeur sont mis à jour ; § 16 du rapport final (historique) non réécrit.
+- **Indexation réservée à l'administrateur** (demande du professeur, 30/12/2026) :
+  - Nouvelle page « Indexation RAG » dans le menu (`IndexPage`, `src/interface_xai.py`) :
+    documents indexés, passages par catégorie, **Construire / mettre à jour l'index**,
+    ouverture d'un document.
+  - Comme « Utilisateurs », la page n'est construite que pour une session qui a la
+    permission `RAG_REBUILD`, c'est-à-dire l'administrateur.
+  - L'Assistant RAG garde seulement la conversation et une ligne d'état en lecture
+    seule. Si l'index manque, l'opérateur lit « demandez à un administrateur ».
+  - `AssistantTab.build_index` vérifie toujours la permission : un appel direct par un
+    opérateur est refusé et journalisé (`access_denied`).
+  - Tests adaptés : `tests/test_interface_xai.py`, `tests/test_auth_interface.py`
+    (l'opérateur n'a ni la page ni le bouton).
+  - Docs mises à jour : README, `docs/AUTHENTIFICATION.md`, `docs/DEMO_SOUTENANCE.md`.
+- **Tests** : 672 réussis, 0 échec, 0 ignoré (`-W error`, 5 min 09 après l'indexation réservée à l'administrateur), dont 10 nouveaux dans
+  `tests/test_ameliorations_30122026.py`.
+
+## 26. Vérification des notions des TP et parcours réel (30/12/2026, non commité)
+
+Docker Desktop, WSL et Ollama sont arrêtés ce jour-là pour un entraînement GPU d'un autre projet.
+Tout ce qui suit a donc tourné sans Docker, sans Ollama et sans carte graphique : tests et analyse
+sur le processeur seul (`CUDA_VISIBLE_DEVICES=-1`).
+
+- **Paquets ajoutés au `.venv`** (aucune version existante remplacée ; torch 2.8.0, ultralytics
+  8.4.197 et numpy 2.5.5 inchangés) :
+  - extras `api` et `dev` : fastapi 0.141.1, uvicorn 0.54.0, python-multipart, httpx 0.28.1,
+    ruff 0.17.8 ;
+  - extra `ui` : streamlit 1.66.1.
+  `tests/test_api.py` n'est plus ignoré : ses 8 tests passent.
+- **Lint** : la commande `ruff check` de la CI passe. `ruff check src api ui tools tests` passe
+  aussi, après trois corrections de style sans effet sur le comportement :
+  - imports inutilisés retirés (`tests/test_rag_pertinence.py`,
+    `tests/test_speed_overlay_and_scenes.py`) ;
+  - imports séparés (`tools/tester_lignes.py`) ;
+  - instructions séparées (`tools/diagnostic_comptage.py`).
+  Les scripts d'audit de `docs/audit_fiabilite_25122026/` gardent des avertissements de style :
+  ce sont des archives.
+- **Notions des TP, une par une** (d'après les comptes rendus de `Tp/` ; TP10 suivi par les noms
+  de fichiers seulement) :
+
+  | TP | Notion | Dans le projet | Test |
+  |---|---|---|---|
+  | 1 | API FastAPI, schémas Pydantic | `api/main.py`, `api/schemas.py` | `tests/test_api.py` |
+  | 2 | Clé API, rôles, page web, ruff | `api/security.py`, `web/index.html`, CI | `tests/test_api.py` |
+  | 3 | Interface Streamlit | `ui/app.py` | **nouveau** : `tests/test_notions_tp.py` |
+  | 4 | Package Python (`pyproject.toml`, commande, extras) | `pyproject.toml`, `src/__init__.py` | **nouveau** : `tests/test_notions_tp.py` |
+  | 5 | MLflow (`data_md5`), DVC | `tools/entrainer_mlflow.py`, `*.dvc` | `tests/test_web_mlflow.py`, **nouveau** : reçus DVC |
+  | 6 | Image Docker, Compose | `Dockerfile`, `compose.yaml`, `deploy/` | ports locaux : `tests/test_web_mlflow.py` ; image : voir plus bas |
+  | 7 | CI, `/health`, `/stats`, journal, dérive | `.github/workflows/ci.yml`, `src/monitoring.py`, `src/drift.py` | `tests/test_api.py`, `tests/test_drift.py` |
+  | 8 | LLM à sortie vérifiée (faux LLM en test), recherche par le sens, taille des morceaux | `src/llm.py`, `src/rag.py` | `tests/test_api.py` ; **nouveau** : ADR 002 |
+  | 9-10 | Sécurité et évaluation du RAG | `src/rag.py` (`neutraliser`), `rag_eval/`, `tools/evaluer_rag.py` | `tests/test_securite_rag.py` |
+
+  - `tests/test_notions_tp.py` (4 tests) :
+    - l'interface Streamlit s'affiche sans lancer d'analyse (`streamlit.testing`) ;
+    - le package déclare sa version, sa commande et ses extras ;
+    - les données suivies par DVC sont hors de Git ;
+    - le md5 du reçu DVC est bien celui de `models/best_5classes_v1.pt`.
+  - La CI installe aussi l'extra `ui` pour que le test Streamlit y tourne, et lint ce fichier.
+  - `docs/adr/002-taille-des-morceaux.md` : mesure de 5 découpages sur 17 questions couvertes et
+    10 hors sujet. On garde 900/150 : à partir de 1400, une question couverte est perdue.
+    Défaut noté : la consigne du LLM coupe 68 % des passages à 700 caractères. À régler après un
+    essai Ollama.
+- **Parcours réel de l'interface** (captures dans `docs/captures/verification_30122026/`) :
+  - Conditions :
+    - comptes de test créés dans une base d'authentification temporaire, aucun mot de passe réel
+      utilisé ;
+    - copie de l'historique et de l'index, sorties en dossier temporaire ;
+    - `results/traffic_history.db`, `results/auth.db` et `models/best.pt` inchangés (empreintes
+      vérifiées).
+  - Opérateur :
+    - menu sans Paramètres, Indexation RAG ni Utilisateurs ;
+    - l'assistant affiche « 148 passages… Mise à jour réservée à l'administrateur » ;
+    - analyse réelle YOLO de la scène `parking_vitesses` sur CPU : 377 images, 4 voitures comptées,
+      98 s ;
+    - vidéo annotée : « ~11 km/h est. », « ~17 km/h est. > seuil », feu ROUGE (simulé) ;
+    - tableau de bord : les 5 types d'alerte, dont « 0 — règle inactive : aucun sens de
+      circulation configuré » ;
+    - fiche feu rouge de l'analyse : ID 17, image 330 confirmée 332, vers le bas, 15.9* km/h, feu
+      SIMULÉ depuis 3,4 s ;
+    - l'assistant répond sur l'analyse n° 11 avec ses sources.
+  - Administrateur : la page Indexation RAG reconstruit l'index (148 passages).
+  - Le feu reste simulé et les vitesses sont des estimations (calibration non vérifiée).
+  - Délai jusqu'à la première image sur CPU, sans préchauffage : 17,2 s. Le gain du préchauffage
+    sur la carte graphique n'est pas mesuré (carte réservée).
+- **Constat dans l'historique réel** (rien supprimé) :
+  - l'analyse n° 9 (`/app/videos/...`, 12:00) vient de l'image Docker, lancée par l'autre session
+    juste avant l'arrêt de Docker ;
+  - l'analyse n° 10 (vidéo temporaire, 12:12) vient d'un essai manuel de l'API ;
+  - les tests n'écrivent pas dans cette base : elle n'a pas changé depuis 12:12.
+- **Non fait, en attente d'accord** (Docker, Ollama et carte graphique réservés) :
+  - reconstruire l'image Docker après ces ajouts et la tester depuis un clone neuf ;
+  - essai du LLM Ollama ;
+  - vrai fine-tuning suivi par MLflow ;
+  - mesure du préchauffage sur la carte graphique ;
+  - la CI GitHub ne tournera qu'après le push.
+- **Décision humaine** : la référence de comptage (`docs/verification_comptage/`) et la vérité du
+  jeu de test v2 ont été relues par un assistant d'IA : elles restent à valider par un humain.
+- **Tests** : 697 réussis, 0 échec, 0 ignoré (`-W error`, 6 min 35, CPU seul) ; `ruff check` de la CI : aucune erreur.
+
+
+## 27. Notions des TP manquantes : ajouts et vérification (31/12/2026, non commité)
+
+Branche `feature/violations-ui` réalignée sur `origin/feature/violations-ui` (`4ff3ef9`) avant le
+travail ; l'ancienne branche locale est gardée sous `backup-feature-local-3672a5e`. Comme au § 26 :
+ni Docker, ni Ollama, ni entraînement, ni carte graphique (`CUDA_VISIBLE_DEVICES=-1`).
+
+- **Vérifié d'abord** (ce qui existait) : API avec `/health`, `/docs`, `/stats`, clé `X-API-Key` et
+  rôles, `/v1/question`, `/v1/signalement`, `/v1/reindex` ; Streamlit qui lançait l'analyse
+  directement (sans API, sans onglets) ; `pyproject.toml` et commande ; reçus DVC ; ADR 001 et 002 ;
+  fiche du modèle. Manquaient les points ci-dessous.
+- **Ajouté** :
+
+  | TP | Ajout | Fichiers | Tests |
+  |---|---|---|---|
+  | 2 | CORS limité à l'interface Streamlit (`VEHICULES_CORS_ORIGINS`) | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 3 | Client de l'API ; Streamlit en 4 onglets : Prédiction (par l'API, ou « Locale »), Données (historique, alertes, explication), Assistant (question), Signalement | `ui/client.py`, `ui/app.py`, `compose.yaml` (`VEHICULES_API_URL` du service web) | `tests/test_streamlit_api.py`, `tests/test_notions_tp.py` (adapté : l'analyse locale est passée dans l'onglet) |
+  | 4 | Roue construite, contenu vérifié, installée dans un dossier à part, `comptage-vehicules --help` lancé ; `ui` ajouté au package ; roue publiée comme artefact par la CI | `pyproject.toml`, `.github/workflows/ci.yml` | `tests/test_roue_et_simulateur.py` |
+  | 7 | Simulateur de requêtes (santé, historique, questions, clé fausse, question invalide) et contrôle de `/stats` | `tools/simulateur_requetes.py` | `tests/test_roue_et_simulateur.py` |
+  | 7 | Comparaison MLflow + Docker + GitHub Actions / Kubeflow / Azure ML (documentaire, rien installé) | `docs/adr/003-mlflow-docker-actions-ou-plateforme.md` | — |
+  | 8 | hit@1 et hit@3 : 5/6 et 6/6 ; refus hors corpus 3/3 | `tools/evaluer_rag.py` | `tests/test_roue_et_simulateur.py` |
+  | 9 | Route `/v1/incident` (même traitement que `/v1/signalement`) | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 9 | Audit de sécurité écrit ; 4 attaques reformulées : le filtre en retire 0/4 (4/4 pour les attaques connues), la citation obligatoire refuse 8/8 réponses obéissantes | `docs/AUDIT_SECURITE.md`, `rag_eval/attaques_variantes.txt` | `tests/test_securite_rag.py` |
+  | 10 | Route d'explication d'une alerte : `GET /v1/analyses/{id}/events/{event_id}/explication` | `api/main.py` | `tests/test_api_notions_tp.py` |
+  | 10 | Tests de comportement de `best.pt` (CPU, 20 images, 293 véhicules) : image vide 0, même résultat, retournement 91 % / 98 %, lumière ±15 % 98-99 %, masquage 18/20 | `docs/model_card.md` | `tests/test_comportement_modele.py` |
+
+- **Tests** : 728 réussis, 0 échec, 0 ignoré (`-W error`, 3 min 29, CPU seul) ;
+  `ruff check src api ui tools tests` : aucune erreur (la CI lint maintenant tout ce périmètre).
+  Un premier passage avait 1 échec : `tests/test_notions_tp.py` fixait la liste des paquets à
+  `src*`, `api*` ; mis à jour pour `ui*`, ajouté volontairement.
+- **Inchangés** (empreintes vérifiées) : `models/best.pt`, `results/traffic_history.db`,
+  `results/auth.db`. Modules des autres membres non modifiés. Les tests utilisent des bases
+  temporaires.
+- **Limites** :
+  - le filtre d'injection ne reconnaît que des mots-clés ;
+  - la roue installée cherche modèles et scènes à côté de son `config.py` ;
+  - l'interface Streamlit n'a été vérifiée que par `streamlit.testing`, sans navigateur ;
+  - l'API et Streamlit n'ont pas été lancés ensemble pour de vrai.
+- **Toujours en attente d'accord** (après la fin de l'entraînement MedicIA) :
+  - image Docker reconstruite et testée ;
+  - essai Ollama, y compris les attaques avec le vrai LLM ;
+  - vrai fine-tuning MLflow ;
+  - mesure du préchauffage sur la carte graphique.
+  Restent aussi la validation humaine de la référence de comptage et de la vérité du jeu v2, et la
+  fusion de la branche dans `main`.

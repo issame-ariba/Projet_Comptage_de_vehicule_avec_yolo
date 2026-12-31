@@ -1,0 +1,47 @@
+# web    : interface du projet        http://localhost:8501
+# api    : API FastAPI et sa page   http://localhost:8000  (/docs)
+# mlflow : runs d'entraînement        http://localhost:5000
+# train  : fine-tuning à la demande   docker compose run --rm train
+services:
+  web:
+    build: .
+    image: comptage-vehicules:1.0
+    ports:
+      - "127.0.0.1:8501:8501"          # accessible depuis ce PC seulement (page sans mot de passe)
+    environment:                       # l'interface est cliente de l'API (onglets Données, Assistant…)
+      VEHICULES_API_URL: http://api:8000
+      VEHICULES_API_KEY: ${VEHICULES_API_KEY:-}
+    volumes:
+      - ./results/docker:/app/results
+
+  api:
+    build: .
+    image: comptage-vehicules:1.0
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:                       # lues dans le fichier .env (voir .env.example)
+      VEHICULES_API_KEY: ${VEHICULES_API_KEY:-}
+      VEHICULES_ADMIN_KEY: ${VEHICULES_ADMIN_KEY:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./results/docker:/app/results
+
+  mlflow:
+    image: comptage-vehicules:1.0
+    command: ["mlflow", "ui", "--backend-store-uri", "sqlite:////app/mlflow/mlflow.db", "--host", "0.0.0.0", "--port", "5000"]
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./mlflow:/app/mlflow
+    depends_on:
+      - web
+
+  train:
+    image: comptage-vehicules:1.0
+    profiles: ["train"]                # ne démarre pas avec « up »
+    entrypoint: ["python", "tools/entrainer_mlflow.py"]
+    shm_size: "2gb"
+    volumes:
+      - ./dataset:/app/dataset
+      - ./mlflow:/app/mlflow
+      - ./results/docker:/app/results

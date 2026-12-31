@@ -1,0 +1,15 @@
+{
+ "images": 475,
+ "luminosite": {
+  "mean": 105.143,
+  "std": 19.836
+ },
+ "contraste": {
+  "mean": 57.583,
+  "std": 10.476
+ },
+ "nettete": {
+  "mean": 8.172,
+  "std": 0.571
+ }
+}

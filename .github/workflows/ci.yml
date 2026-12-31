@@ -1,0 +1,52 @@
+# Intégration continue (TP7). GitHub ne lit ce fichier qu'à la racine du dépôt.
+# Push sur main et pull request : lint, tests, image Docker. Tag v* : image publiée sur ghcr.io.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest          # le système sur lequel le projet est développé
+    defaults:
+      run:
+        working-directory: Projet/vehicle-monitoring
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: Projet/vehicle-monitoring/requirements.txt
+      - run: pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - run: pip install -e ".[api,ui,dev]" ruff==0.17.8
+      - run: ruff check src api ui tools tests
+      - run: python -m pytest
+      - name: Roue (wheel) du projet, gardée 14 jours
+        run: pip wheel . --no-deps -w dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roue
+          path: Projet/vehicle-monitoring/dist/*.whl
+          retention-days: 14
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t comptage-vehicules:ci Projet/vehicle-monitoring
+      - name: Publier l'image (tags v* seulement)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/comptage-vehicules:${GITHUB_REF_NAME}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag comptage-vehicules:ci "$IMAGE"
+          docker push "$IMAGE"

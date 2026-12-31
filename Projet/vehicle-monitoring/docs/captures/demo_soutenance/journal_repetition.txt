@@ -52,7 +52,7 @@ Données utilisées : events (SQLite), analyses.config_json, tracks.csv
 [ 129.3s] autoroute_a40_inverse durée 33 s | Analyse n°3 terminée : 735 images, 24 véhicules comptés. Résultats : <dossier_temporaire>\results\analysis_ | fini
 [ 129.3s] contresens : 21 [('4', '00:00.40', 'Contresens (potentiel)', '1', 'car', '—', '—', '—', 'à vérifier', 'observé vers la droite / autorisé vers la gauche (chaussee_gauche)', 'Séquence contrôlée'), ('5', '00:01.20', 'Contresens (potentiel)', '5', 'car', '—', '—', '—', 'à vérifier', 'observé vers la droite / autorisé vers la gauche (chaussee_gauche)', 'Séquence contrôlée')]
 [ 141.2s] note : Modèle 5 classes (best_5classes_v1.pt) : bus, car, motorbike, truck, bicycle. Classe vélo apprise sur 207 boîtes seuleme
-[ 141.7s] arrêt : Analyse n°4 arrêtée : 176 images, 1 véhicules comptés. Résultats : C:\Users\pc\AppData\Local\Temp\claude\s\377407368071\
+[ 141.7s] arrêt : Analyse n°4 arrêtée : 176 images, 1 véhicules comptés. Résultats : <dossier_temporaire>\
 [ 141.7s] retour modèle : (configuration = best.pt)
 [ 142.8s] RAG « Quelle est la règle du feu rouge ? » (None) :
 Documentation indexée (RAG)

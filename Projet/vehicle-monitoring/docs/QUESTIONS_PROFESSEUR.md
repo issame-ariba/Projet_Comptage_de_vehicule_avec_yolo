@@ -36,7 +36,7 @@ Sur 4 vidéos de test (A40, Ramsum, Tioumen, Lysaker), 128 franchissements
 relevés à l'aveugle : `best.pt` en retrouve **118**, en manque 10, 0 faux
 positif, 1 double, 7 erreurs de catégorie, 0 erreur de sens. Sur le parking
 (validation), 4/4, vérifié image par image. **Limite** : ces références ont été
-relevées par Claude puis vérifiées sur images ; ce n'est **pas** une validation
+relevées par un assistant d'IA puis vérifiées sur images ; ce n'est **pas** une validation
 humaine indépendante (`docs/PROTOCOLE_VALIDATION_HUMAINE.md` décrit comment la
 faire).
 
@@ -77,9 +77,9 @@ Non : une alerte **potentielle**, à vérifier par un humain (statut
 
 **Les vitesses sont-elles fiables ?**
 Non. Aucune scène fournie n'a une calibration mesurée sur le terrain
-(`calibration_status = unverified`). Les km/h sont donc **masqués par défaut**
-dans l'interface ; on peut afficher les estimations (marquées « * » ou
-« est. ») dans Paramètres. Dans les exports CSV, chaque ligne qui porte des km/h
+(`calibration_status = unverified`). Les km/h affichés sont donc des
+**estimations**, toujours marquées « * » ou « est. » ; on peut les masquer dans
+Paramètres (« Afficher les vitesses estimées »). Dans les exports CSV, chaque ligne qui porte des km/h
 a une colonne `speed_nature` = « estimation NON validee - pas une mesure ».
 
 **Comment les valider ?**

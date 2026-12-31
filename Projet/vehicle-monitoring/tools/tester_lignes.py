@@ -1,4 +1,5 @@
-import csv, sys
+import csv
+import sys
 from collections import defaultdict
 sys.path.insert(0, ".")
 from src.tracking_count import VehicleTrackerCounter

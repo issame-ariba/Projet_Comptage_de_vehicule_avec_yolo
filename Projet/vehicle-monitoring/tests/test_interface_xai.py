@@ -62,8 +62,9 @@ def test_onglets_presents_sans_regression(app):
     # « Supervision vidéo » et « Statistiques » est devenu le « Tableau de bord »
     tabs = [app.notebook.tab(t, "text").strip() for t in app.notebook.tabs()]
     assert tabs == ["Tableau de bord", "Supervision vidéo", "Infractions et événements",
-                    "Historique", "Assistant RAG", "Explicabilité", "Paramètres"]
-    assert "absent" in app.assistant_tab.index_var.get()           # index pas encore construit
+                    "Historique", "Assistant RAG", "Explicabilité", "Paramètres", "Indexation RAG"]
+    assert "absent" in app.index_page.index_var.get()              # index pas encore construit
+    assert "indisponible" in app.assistant_tab.kb_var.get() and "Indexation RAG" in app.assistant_tab.kb_var.get()
     assert "recherche documentaire" in app.assistant_tab.mode_var.get()
 
 
@@ -74,11 +75,14 @@ def test_assistant_construire_index_et_question(app):
     tab.ask()                                                      # occupé : refus explicite
     assert "Assistant occupé" in app.status_var.get()
     assert _pump(app, lambda: not tab.worker.busy() and tab.index is not None)
-    rows = {tab.sources_tree.item(i, "values")[0].split("\\")[-1].split("/")[-1]:
-            tab.sources_tree.item(i, "values") for i in tab.sources_tree.get_children()}
+    page = app.index_page                                          # page « Indexation RAG »
+    rows = {page.sources_tree.item(i, "values")[0].split("\\")[-1].split("/")[-1]:
+            page.sources_tree.item(i, "values") for i in page.sources_tree.get_children()}
     assert rows["regles.md"][1:] == ("Technique", "indexé", "2")
     assert rows["absent"][2] == "absent"
-    assert "Aucun document réglementaire indexé" in tab.index_var.get()
+    assert "Aucun document réglementaire indexé" in page.index_var.get()
+    assert page.kb_counts["technique"].get() == "2" and page.build_button.instate(["!disabled"])
+    assert "2 passages indexés" in tab.kb_var.get()                # état lu dans l'assistant
 
     tab.question_var.set("Qu'est-ce qu'une vitesse indicative ?")
     tab.ask()

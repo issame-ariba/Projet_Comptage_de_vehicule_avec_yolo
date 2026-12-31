@@ -138,6 +138,50 @@ def event_detail_text(event, mode=SPEED_MODE_VERIFIED):
     return ""
 
 
+LIGHT_SOURCE_SHORT = {"hsv": "couleur mesurée dans la vidéo (HSV, expérimental)",
+                      "simulé": "feu SIMULÉ (cycle programmé)",
+                      "manuel": "état saisi par l'opérateur"}
+
+
+def event_vehicle_card(event, mode=SPEED_MODE_VERIFIED, nature=None):
+    """Fiche du véhicule d'une alerte (page Infractions) : identité, moment, sens,
+    vitesse, feu et sa source, revue, capture. Les km/h suivent le mode d'affichage
+    (masqués si la calibration n'est pas validée). 30/12/2026."""
+    d, etype = event_details(event), event.get("event_type")
+    lines = [f"{EVENT_LABELS_FR.get(etype, etype).upper()} — analyse n°{event.get('analysis_id')}"]
+    tid = event.get("track_id")
+    lines.append(f"Véhicule : ID {tid if tid is not None else '—'} • catégorie "
+                 f"{event.get('vehicle_class') or '—'}")
+    moment = f"Moment : {fmt_time(event.get('video_time_s'))} de vidéo"
+    if event.get("frame_index") is not None:
+        moment += f" (image {event['frame_index']}"
+        moment += f", confirmé image {d['confirmed_frame']})" if d.get("confirmed_frame") else ")"
+    lines.append(moment)
+    direction = d.get("direction") or d.get("observed_direction")
+    if direction:
+        lines.append(f"Sens : {DIRECTION_FR.get(direction, direction)}")
+    if event.get("speed_kmh") is not None:
+        lines.append(f"Vitesse : {fmt_speed_mode(event['speed_kmh'], mode)}"
+                     + ("" if mode == SPEED_MODE_MASKED else " km/h"))
+    if etype == RED_LIGHT or event.get("light_state"):
+        light = f"Feu : {STATE_LABELS_FR.get(event.get('light_state'), event.get('light_state') or '—')}"
+        if d.get("red_duration_s") is not None:
+            light += f" depuis {d['red_duration_s']:g} s"
+        if d.get("light_source"):
+            light += f" • source : {LIGHT_SOURCE_SHORT.get(d['light_source'], d['light_source'])}"
+        lines.append(light)
+    detail = event_detail_text(event, mode)
+    if detail and etype not in (RED_LIGHT,):
+        lines.append(f"Détail : {detail}")
+    status = f"Revue : {event.get('review_status') or '—'}"
+    if nature:
+        status += f" • nature : {nature}"
+    lines.append(status)
+    if event.get("snapshot_path"):
+        lines.append(f"Capture : {event['snapshot_path']}")
+    return "\n".join(lines)
+
+
 def fmt_speed(value, shown=True, verified=True):
     """km/h formatés : ``shown=False`` -> « masquée » ; affichée mais non
     vérifiée (``verified=False``) -> valeur suivie de « * » (estimation non validée)."""
@@ -363,12 +407,14 @@ PAGES = (("dashboard", "Tableau de bord", "dashboard"),
          ("assistant", "Assistant RAG", "assistant"),
          ("explain", "Explicabilité", "explain"),
          ("settings", "Paramètres", "settings"),
+         ("indexing", "Indexation RAG", "library"),
          ("users", "Utilisateurs", "users"))
 # Permission nécessaire pour ouvrir chaque page (src/auth.py).
 PAGE_PERMISSIONS = {"dashboard": auth.RESULTS_VIEW, "supervision": auth.ANALYSIS_RUN,
                     "events": auth.ALERTS_VIEW, "history": auth.HISTORY_VIEW,
                     "assistant": auth.RAG_ASK, "explain": auth.EXPLAIN_VIEW,
-                    "settings": auth.SETTINGS_EDIT, "users": auth.USERS_MANAGE}
+                    "settings": auth.SETTINGS_EDIT, "indexing": auth.RAG_REBUILD,
+                    "users": auth.USERS_MANAGE}
 ANALYSIS_STATUS_FR = {"completed": "terminée", "stopped": "arrêtée", "error": "en erreur",
                       "running": "en cours"}
 ALL_ANALYSES = "Toutes les analyses"
@@ -424,6 +470,7 @@ class TrafficApp(tk.Tk):
         self._capture_photo = None
         self._current_analysis = None
         self._speed_mode = SPEED_MODE_MASKED
+        self._event_modes = {}
         self._mode = "idle"                     # idle / analysis / replay
         self._fullscreen = False
         self._events = {}
@@ -613,6 +660,10 @@ class TrafficApp(tk.Tk):
         from .ui_settings import SettingsPage
         self.settings_page = SettingsPage(self)
         self.pages["settings"] = self.settings_page.frame
+        # indexation des documents du RAG : administrateur seulement (30/12/2026)
+        if self.allowed(auth.RAG_REBUILD):
+            from .interface_xai import IndexPage
+            self.index_page = IndexPage(self, self.assistant_tab)
         # gestion des comptes : construite seulement pour un administrateur connecté
         if self.auth is not None and self.allowed(auth.USERS_MANAGE):
             from .ui_users import UsersPage
@@ -629,8 +680,6 @@ class TrafficApp(tk.Tk):
                 row.pack_forget()
         if not self.allowed(auth.CONFIG_CHOOSE):
             self.config_button.state(["disabled"])
-        if not self.allowed(auth.RAG_REBUILD):
-            self.assistant_tab.build_button.state(["disabled"])
 
     def _build_sidebar(self):
         side = tk.Frame(self, bg=theme.SIDEBAR, width=272, highlightthickness=0)
@@ -1882,10 +1931,12 @@ class TrafficApp(tk.Tk):
         with db:
             rows, analyses = self._filtered_events(db)
         self._events = {str(e["id"]): e for e, _ in rows}
+        self._event_modes = {}
         self.event_tree.delete(*self.event_tree.get_children())
         for e, nature in rows:
             a = analyses.get(e["analysis_id"])
             mode = analysis_speed_mode(a) if a else SPEED_MODE_MASKED
+            self._event_modes[e["analysis_id"]] = mode
             self.event_tree.insert("", "end", iid=str(e["id"]), tags=(e["event_type"],), values=(
                 e["id"], fmt_time(e["video_time_s"]), EVENT_LABELS_FR.get(e["event_type"], e["event_type"]),
                 e["track_id"] if e["track_id"] is not None else "—", e["vehicle_class"] or "—",
@@ -1903,10 +1954,9 @@ class TrafficApp(tk.Tk):
         e = self._events.get(sel[0])
         if e:
             values = self.event_tree.item(sel[0], "values")
-            self.event_summary.set(
-                f"{EVENT_LABELS_FR.get(e['event_type'], e['event_type'])} — analyse n°{e['analysis_id']}\n"
-                f"Véhicule #{values[3]} ({values[4]}) à {values[1]} de vidéo • nature : {values[10]}\n"
-                f"{values[9]}\nRevue : {e['review_status']}")
+            self.event_summary.set(event_vehicle_card(e, self._event_modes.get(e["analysis_id"],
+                                                                               SPEED_MODE_MASKED),
+                                                      nature=values[10]))
         path = e and e.get("snapshot_path")
         path = resolve_path(path) if path else None      # chemins relatifs à la racine
         if path and path.exists():
@@ -2103,7 +2153,7 @@ class TrafficApp(tk.Tk):
         self.dashboard_page.subtitle.set(
             f"Analyse n°{analysis_id} — {Path(analysis['video_path']).name} — "
             f"{analysis_status_fr(analysis)}. Données réelles de la base.")
-        self._draw_charts(counted, events, vehicles, period)
+        self._draw_charts(counted, events, vehicles, period, analysis)
 
     def _reset_kpis(self):
         for var, _label, sub in (self.dash_counted, self.dash_tracked, self.dash_speed_mean,
@@ -2164,7 +2214,7 @@ class TrafficApp(tk.Tk):
             self.dash_quality[1].configure(foreground=theme.TEXT)
             self.dash_quality[2].set("diagnostic indisponible (ancienne analyse)")
 
-    def _draw_charts(self, counted, events, vehicles, period):
+    def _draw_charts(self, counted, events, vehicles, period, analysis=None):
         try:
             from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
             from matplotlib.figure import Figure
@@ -2186,13 +2236,33 @@ class TrafficApp(tk.Tk):
         ax2.bar([DIRECTION_FR.get(k, str(k)) for k in by_dir], list(by_dir.values()),
                 color="#818cf8", width=0.5)
         ax2.set_title("Véhicules comptés par sens")
+        # 30/12/2026 : les 5 types sont toujours affichés (0 compris) ; un type dont la
+        # règle est inactive sur la scène porte sa raison, au lieu d'un graphique vide.
         by_type = stats.stats_by_type(events)
-        labels = [SHORT_LABELS.get(k, k) for k in by_type]
-        colors = [EVENT_ROW_COLORS.get(k, theme.MUTED) for k in by_type]
-        ax3.barh(labels, list(by_type.values()), color=colors, height=0.55)
-        ax3.set_title("Alertes potentielles par type")
+        try:
+            scene_cfg = json.loads((analysis or {}).get("config_json") or "null")
+        except ValueError:
+            scene_cfg = None
+        availability = stats.alert_availability(scene_cfg)
+        types = list(stats.ALERT_TYPES_ORDER) + [k for k in by_type if k not in stats.ALERT_TYPES_ORDER]
+        values = [by_type.get(k, 0) for k in types]
+        ypos = list(range(len(types)))[::-1]
+        ax3.barh(ypos, values, height=0.55,
+                 color=[EVENT_ROW_COLORS.get(k, CONGESTION_HEX.get("dense") if k == CONGESTION
+                                             else theme.MUTED) for k in types])
+        ax3.set_yticks(ypos)
+        ax3.set_yticklabels([SHORT_LABELS.get(k, k) for k in types])
+        xmax = max(values + [1])
+        ax3.set_xlim(0, xmax * 1.25 + 0.5)
+        for y, k, v in zip(ypos, types, values):
+            reason = availability.get(k)
+            text = f"{v}" if v or not reason else f"0 — règle inactive : {reason}"
+            ax3.text(v + xmax * 0.02, y, " " + text, va="center", fontsize=7,
+                     color=theme.TEXT if v else theme.MUTED)
+        ax3.set_title(f"Alertes potentielles par type ({sum(values)} au total)")
         ax3.grid(axis="x", color=theme.BORDER, alpha=0.8, linewidth=0.6)
         ax3.grid(axis="y", visible=False)
+        ax3.xaxis.set_major_locator(MaxNLocator(integer=True))
         traffic = stats.traffic_by_period(vehicles, period)
         if traffic:
             starts = list(traffic)
@@ -2209,19 +2279,17 @@ class TrafficApp(tk.Tk):
                 t.set_color(theme.TEXT)
             ax4.tick_params(axis="x", labelrotation=30, labelsize=7)
         ax4.set_title(f"Trafic par période de {period} s (véhicules suivis)")
-        for ax, data in ((ax1, by_class), (ax2, by_dir), (ax3, by_type), (ax4, traffic)):
+        for ax, data in ((ax1, by_class), (ax2, by_dir), (ax4, traffic)):
             if not data:
                 ax.set_xticks([])
                 ax.set_yticks([])
                 ax.text(0.5, 0.5, "aucune donnée", ha="center", va="center", color=theme.MUTED,
                         transform=ax.transAxes)
                 continue
-            (ax.xaxis if ax is ax3 else ax.yaxis).set_major_locator(MaxNLocator(integer=True))
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         for ax, data in ((ax1, by_class), (ax2, by_dir)):
             if 0 < len(data) < 4:                 # barres d'épaisseur raisonnable
                 ax.set_xlim(-1.5, len(data) + 0.5)
-        if 0 < len(by_type) < 4:
-            ax3.set_ylim(-1.5, len(by_type) + 0.5)
         fig.tight_layout(pad=1.6)
         self._canvas = FigureCanvasTkAgg(fig, master=self.chart_frame)
         self._canvas.draw()

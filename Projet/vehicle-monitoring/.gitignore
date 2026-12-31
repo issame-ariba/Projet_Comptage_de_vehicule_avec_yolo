@@ -22,3 +22,12 @@ data/*
 *.db
 *.db-wal
 *.db-shm
+
+# Suivi local des entraînements (MLflow)
+mlflow/
+
+.env
+!data/*.dvc
+*.egg-info/
+build/
+dist/

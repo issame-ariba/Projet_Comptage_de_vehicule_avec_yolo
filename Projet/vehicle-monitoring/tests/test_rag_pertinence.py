@@ -9,7 +9,6 @@ questions : 17 questions couvertes par la documentation, 10 questions hors sujet
 L'index est construit dans un dossier temporaire à partir des vraies sources du projet ;
 l'index de l'application (results/rag_index) n'est pas touché.
 """
-import json
 from pathlib import Path
 
 import pytest

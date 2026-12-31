@@ -1,0 +1,6 @@
+{"question": "Comment un véhicule est-il compté quand il franchit la ligne de comptage ?", "source": "README.md"}
+{"question": "Comment est détectée la circulation à contresens ?", "source": "README.md"}
+{"question": "Comment le système estime-t-il la vitesse avec la calibration ?", "source": "README.md"}
+{"question": "Comment fonctionne l'authentification et quels sont les rôles ?", "source": "README.md"}
+{"question": "Que montre l'explicabilité d'une décision du système ?", "source": "docs/EXPLICABILITE.md"}
+{"question": "Quels sont les embeddings utilisés par l'assistant documentaire ?", "source": "docs/RAG.md"}

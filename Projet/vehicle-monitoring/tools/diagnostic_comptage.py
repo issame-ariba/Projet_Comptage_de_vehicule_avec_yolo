@@ -38,7 +38,7 @@ Sous-commandes :
               - mauvaise classe      : catégorie comptée ≠ catégorie de référence.
 
 La référence (``docs/verification_comptage/franchissements_reference.json``) est
-une **proposition** relevée par Claude sur les balayages et les vignettes : elle
+une **proposition** relevée par un assistant d'IA sur les balayages et les vignettes : elle
 doit être validée par un humain (protocole :
 ``docs/PROTOCOLE_VALIDATION_HUMAINE.md``).
 
@@ -249,15 +249,18 @@ def cmd_vignettes(a):
     if not ref:
         sys.exit(f"Aucune référence pour {a.scene}")
     cap = cv2.VideoCapture(str(s.video))
-    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)); H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    ly = int(cfg["line_y"]); half = int(0.12 * W)
+    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    ly = int(cfg["line_y"])
+    half = int(0.12 * W)
     tiles = []
     for i, c in enumerate(ref["franchissements"]):
         cap.set(cv2.CAP_PROP_POS_FRAMES, c["frame"])
         ok, fr = cap.read()
         if not ok:
             continue
-        x = int(c["x"]); x0, x1 = max(0, x - half), min(W, x + half)
+        x = int(c["x"])
+        x0, x1 = max(0, x - half), min(W, x + half)
         y0, y1 = max(0, ly - half), min(H, ly + half)
         crop = fr[y0:y1, x0:x1].copy()
         cv2.line(crop, (0, ly - y0), (crop.shape[1], ly - y0), (0, 0, 255), 1)
